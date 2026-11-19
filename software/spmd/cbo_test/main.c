@@ -46,11 +46,13 @@ static void noops(int id, void *p)
   bsg_print_int(id);
   // More than the forward FIFO's request slots, with no intervening data
   // memory access to accidentally conceal a missing slot restoration.
-  // The core prints a [WARN][VCORE] line for each of these 48 instructions.
+  // The core prints a [WARN][VCORE] line for each of these 64 instructions.
+  // cbo.zero must not zero local_word either.
   __asm__ volatile (
     ".rept 16\n\t.insn i 0x0f, 2, x0, %0, 0\n\t.endr\n\t"
     ".rept 16\n\t.insn i 0x0f, 2, x0, %0, 1\n\t.endr\n\t"
-    ".rept 16\n\t.insn i 0x0f, 2, x0, %0, 2\n\t.endr"
+    ".rept 16\n\t.insn i 0x0f, 2, x0, %0, 2\n\t.endr\n\t"
+    ".rept 16\n\t.insn i 0x0f, 2, x0, %0, 4\n\t.endr"
     : : "r"(p) : "memory");
   bsg_fence();
   check(id, local_word, 0x12345678);
@@ -146,6 +148,59 @@ int main(void)
   __asm__ volatile ("sw %1, 0(%0)\n\t.insn i 0x0f, 2, x0, %0, 0\n\tsw %2, 0(%0)"
                     : : "r"(a), "r"(0x1234), "r"(0x5678) : "memory");
   check(21, a[0], 0x5678);
+
+  // 50-56. cbo.zero writes zeros to every word of the block, like a store to
+  // each word. Blocks 12 and up; the timed blocks 4-11 must keep their data.
+  volatile int *z = &buf[12*BW], *zprev = &buf[11*BW], *znext = &buf[13*BW];
+
+  // 50-51. A dirty block, addressed by an unaligned pointer into its middle.
+  // The neighbouring blocks keep their data.
+  int zprev_last = zprev[BW-1];
+  znext[0] = 0x51515151;
+  for (int i = 0; i < BW; i++) z[i] = 0x5000 + i;
+  bsg_cbo_zero_block((char *)&z[BW/2] + 1);
+  for (int i = 0; i < BW; i++) check(50, z[i], 0);
+  check(51, zprev[BW-1], zprev_last);
+  check(51, znext[0], 0x51515151);
+
+  // 52. The zeros reach DRAM: write the block back, drop it and reload it.
+  bsg_cbo_flush_block((void *)z);
+  for (int i = 0; i < BW; i++) check(52, z[i], 0);
+
+  // 53. A block that is not in the vcache, while DRAM holds other data.
+  for (int i = 0; i < BW; i++) z[i] = 0x5300 + i;
+  bsg_cbo_flush_block((void *)z);
+  bsg_cbo_zero_block((void *)z);
+  for (int i = 0; i < BW; i++) check(53, z[i], 0);
+  bsg_cbo_flush_block((void *)z);
+  for (int i = 0; i < BW; i++) check(53, z[i], 0);
+
+  // 54. A load just before cbo.zero returns the old data, and a store just
+  // after it survives. The three requests reach the vcache back to back.
+  for (int i = 0; i < BW; i++) z[i] = 0x5400 + i;
+  int old;
+  __asm__ volatile ("lw %0, 12(%1)\n\t.insn i 0x0f, 2, x0, %1, 4\n\tsw %2, 8(%1)"
+                    : "=&r"(old) : "r"(z), "r"(0x5455) : "memory");
+  check(54, old, 0x5403);
+  for (int i = 0; i < BW; i++) check(54, z[i], i == 2 ? 0x5455 : 0);
+
+  // 55. Requests whose returned reg_id is 4, the code of e_azero, still get
+  // their responses: a float load into f4, and a byte store, whose payload
+  // bytes outside the mask (0x04) decode to reg_id 4.
+  z[1] = 0x3f800000;
+  int fbits;
+  __asm__ volatile ("flw f4, 4(%1)\n\tfmv.x.w %0, f4" : "=r"(fbits) : "r"(z) : "f4", "memory");
+  check(55, fbits, 0x3f800000);
+  ((volatile char *)z)[0] = 0x04;
+  bsg_fence();
+  check(55, z[0], 0x04);
+
+  // 56. More cbo.zero requests than issue slots and network credits, spread
+  // across the vcaches.
+  for (int i = 12; i < BLOCKS; i++) buf[i*BW + BW-1] = -i;
+  for (int i = 12; i < BLOCKS; i++) bsg_cbo_zero_block(&buf[i*BW]);
+  bsg_fence();
+  for (int i = 12; i < BLOCKS; i++) check(56, buf[i*BW + BW-1], 0);
 
   // 30-31. Clean retains hot blocks, while flush invalidates them. Their data
   // results alone are identical, so compare the time to reload the timed blocks.

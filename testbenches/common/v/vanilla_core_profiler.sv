@@ -269,6 +269,7 @@ module vanilla_core_profiler
   wire cbo_inval_inc = exe_r.decode.is_cache_op & (exe_r.decode.cbo_type == e_vanilla_cbo_inval);
   wire cbo_clean_inc = exe_r.decode.is_cache_op & (exe_r.decode.cbo_type == e_vanilla_cbo_clean);
   wire cbo_flush_inc = exe_r.decode.is_cache_op & (exe_r.decode.cbo_type == e_vanilla_cbo_flush);
+  wire cbo_zero_inc = exe_r.decode.is_cache_op & (exe_r.decode.cbo_type == e_vanilla_cbo_zero);
 
   // FENCE
   wire fence_inc = exe_r.decode.is_fence_op;
@@ -470,6 +471,7 @@ module vanilla_core_profiler
     integer cbo_inval;
     integer cbo_clean;
     integer cbo_flush;
+    integer cbo_zero;
     integer fence;
   
     integer csrrw;
@@ -646,6 +648,7 @@ module vanilla_core_profiler
         else if (cbo_inval_inc) stat_r.cbo_inval++;
         else if (cbo_clean_inc) stat_r.cbo_clean++;
         else if (cbo_flush_inc) stat_r.cbo_flush++;
+        else if (cbo_zero_inc) stat_r.cbo_zero++;
         else if (fence_inc) stat_r.fence++;
 
         else if (csrrw_inc) stat_r.csrrw++;
@@ -819,6 +822,7 @@ module vanilla_core_profiler
       $fwrite(fd, "instr_cbo_inval,");
       $fwrite(fd, "instr_cbo_clean,");
       $fwrite(fd, "instr_cbo_flush,");
+      $fwrite(fd, "instr_cbo_zero,");
       $fwrite(fd, "instr_fence,");
 
       $fwrite(fd, "instr_csrrw,");
@@ -980,6 +984,7 @@ module vanilla_core_profiler
           $fwrite(fd, "%0d,", stat_r.cbo_inval);
           $fwrite(fd, "%0d,", stat_r.cbo_clean);
           $fwrite(fd, "%0d,", stat_r.cbo_flush);
+          $fwrite(fd, "%0d,", stat_r.cbo_zero);
           $fwrite(fd, "%0d,", stat_r.fence);
 
           $fwrite(fd, "%0d,", stat_r.csrrw);
@@ -1152,6 +1157,7 @@ module vanilla_core_profiler
           else if (cbo_inval_inc) print_operation_trace("cbo_inval", exe_pc);
           else if (cbo_clean_inc) print_operation_trace("cbo_clean", exe_pc);
           else if (cbo_flush_inc) print_operation_trace("cbo_flush", exe_pc);
+          else if (cbo_zero_inc) print_operation_trace("cbo_zero", exe_pc);
           else if (fence_inc) print_operation_trace("fence", exe_pc);
 
           else if (csrrw_inc) print_operation_trace("csrrw", exe_pc);

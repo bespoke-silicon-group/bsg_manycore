@@ -1462,7 +1462,8 @@ module vanilla_core
     if (~reset_i & cache_op_restore) begin
       $display("[WARN][VCORE] %s ignored: address is not in DRAM. t=%0t, x=%0d, y=%0d, pc=%h, addr=%h",
         (exe_r.decode.cbo_type == e_vanilla_cbo_clean) ? "cbo.clean"
-          : ((exe_r.decode.cbo_type == e_vanilla_cbo_flush) ? "cbo.flush" : "cbo.inval"),
+          : (exe_r.decode.cbo_type == e_vanilla_cbo_flush) ? "cbo.flush"
+          : (exe_r.decode.cbo_type == e_vanilla_cbo_zero) ? "cbo.zero" : "cbo.inval",
         $time, global_x_i, global_y_i, exe_r.pc_plus4 - 32'd4, exe_r.rs1_val);
     end
   end

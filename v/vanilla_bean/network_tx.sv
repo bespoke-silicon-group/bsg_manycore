@@ -211,6 +211,7 @@ module network_tx
         e_vanilla_cbo_inval: out_packet.reg_id.cache_op = e_ainv;
         e_vanilla_cbo_clean: out_packet.reg_id.cache_op = e_afl;
         e_vanilla_cbo_flush: out_packet.reg_id.cache_op = e_aflinv;
+        e_vanilla_cbo_zero:  out_packet.reg_id.cache_op = e_azero;
         default: begin
           // should never happen.
           out_packet.reg_id.cache_op = e_ainv;
