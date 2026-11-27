@@ -43,6 +43,7 @@ module bsg_manycore_pod
     , `BSG_INV_PARAM(icache_entries_p)
     , `BSG_INV_PARAM(icache_tag_width_p)
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
+    , parameter icache_ways_p = 1 // icache associativity, a power of 2
 
     , `BSG_INV_PARAM(num_vcache_rows_p)
     , `BSG_INV_PARAM(vcache_addr_width_p) 
@@ -268,6 +269,7 @@ module bsg_manycore_pod
         ,.subarray_num_tiles_x_p(subarray_num_tiles_x_lp)
         ,.subarray_num_tiles_y_p(subarray_num_tiles_y_lp)
         ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+        ,.icache_ways_p(icache_ways_p)
         ,.ipoly_hashing_p(ipoly_hashing_p)
 
         ,.pod_x_cord_width_p(pod_x_cord_width_p)
