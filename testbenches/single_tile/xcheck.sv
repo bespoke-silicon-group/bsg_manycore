@@ -1,0 +1,44 @@
+// Four-state checks for the single-tile testbench, bound into vanilla_core. They are built
+// in with SIM=vcs only: there is no X in Verilator.
+// After reset, nothing the core acts on may be X: the address of an icache read, a register
+// write, a remote request. A field that is not in use may be X and is not checked: the data
+// written to x0, the store data of a load request.
+module tile_tb_xcheck
+  import bsg_vanilla_pkg::*;
+  #(parameter pc_width_p = 22)
+  (input clk_i, input reset_i
+  ,input icache_v, input icache_w, input [pc_width_p-1:0] pc_n
+  ,input int_w, input float_w
+  ,input [4:0] int_addr, input [4:0] float_addr
+  ,input [31:0] int_data, input [32:0] float_data
+  ,input req_v, input remote_req_s req);
+
+  integer samples = 0;
+  always @(negedge clk_i) if (!reset_i) begin
+    samples++;
+    assert (!$isunknown({icache_v, icache_w, int_w, float_w, req_v})) else $fatal(1, "[XFAIL] control");
+    if (icache_v && !icache_w)
+      assert (!$isunknown(pc_n)) else $fatal(1, "[XFAIL] fetch pc=%h", pc_n);
+    if (int_w) begin
+      assert (!$isunknown(int_addr)) else $fatal(1, "[XFAIL] int write address");
+      if (int_addr != 0) assert (!$isunknown(int_data)) else $fatal(1, "[XFAIL] int write data");
+    end
+    if (float_w) assert (!$isunknown({float_addr, float_data})) else $fatal(1, "[XFAIL] float write");
+    if (req_v) begin
+      assert (!$isunknown({req.write_not_read, req.is_amo_op, req.is_uncached_op, req.is_cache_op, req.load_info, req.reg_id, req.addr}))
+        else $fatal(1, "[XFAIL] request control/address");
+      if (req.write_not_read || req.is_amo_op) assert (!$isunknown({req.data, req.mask})) else $fatal(1, "[XFAIL] request write data");
+      if (req.is_amo_op) assert (!$isunknown(req.amo_type)) else $fatal(1, "[XFAIL] AMO op");
+      if (req.is_cache_op) assert (!$isunknown(req.cbo_type)) else $fatal(1, "[XFAIL] CBO op");
+    end
+  end
+  final $display("[XCHECK] samples=%0d", samples);
+endmodule
+
+bind vanilla_core tile_tb_xcheck #(.pc_width_p(pc_width_lp)) tile_tb_xcheck_i
+  (.clk_i(clk_i), .reset_i(reset_i)
+  ,.icache_v(icache_v_li), .icache_w(icache_w_li), .pc_n(pc_n)
+  ,.int_w(int_rf_wen), .float_w(float_rf_wen)
+  ,.int_addr(int_rf_waddr), .float_addr(float_rf_waddr)
+  ,.int_data(int_rf_wdata), .float_data(float_rf_wdata)
+  ,.req_v(remote_req_v_o), .req(remote_req_o));
