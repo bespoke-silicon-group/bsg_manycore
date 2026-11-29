@@ -11,20 +11,22 @@ dir=$1; V=$2; shift 2
 BSG=$BASEJUMP_STL_DIR; HF=$HARDFLOAT_DIR
 mkdir -p "$dir"
 sed -e "s|@BSG@|$BSG|g" -e "s|@V@|$V|g" -e "s|@HF@|$HF|g" "$here/files.f.in" > "$dir/files.f"
+# the dual-issue counters and checks only bind to a core that has dual issue
+dual=""; [ -f "$V/vanilla_bean/dual_issue_pair.sv" ] && dual="$here/dual_cov.sv +define+TILE_TB_DUAL_ISSUE"
 # Verilator looks for modules in +incdir+ directories as well, so they name this tree only.
 inc="+incdir+$BSG/bsg_misc +incdir+$BSG/bsg_cache +incdir+$BSG/bsg_noc +incdir+$BSG/bsg_tag +incdir+$BSG/bsg_fpu
      +incdir+$V +incdir+$V/vanilla_bean +incdir+$HF/source +incdir+$HF/source/RISCV"
 if [ "${SIM:-verilator}" = vcs ]; then
   # four-state, with the X checks of xcheck.sv
   ${VCS:-vcs} -full64 -sverilog -assert svaext -timescale=1ns/1ps -top tile_tb -Mdir="$dir/csrc" -o "$dir/sim" \
-    $inc -f "$dir/files.f" "$here/tile_tb.sv" "$here/xcheck.sv" "$@" > "$dir/build.log" 2>&1 \
+    $inc -f "$dir/files.f" "$here/tile_tb.sv" "$here/xcheck.sv" $dual "$@" > "$dir/build.log" 2>&1 \
     || { tail -30 "$dir/build.log" | cut -c1-300; echo "BUILD FAILED ($dir/build.log)"; exit 1; }
 else
   ${VERILATOR:-verilator} --binary --timing --assert -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE \
     -Wno-PINMISSING -Wno-UNSIGNED -Wno-CMPCONST -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN -Wno-LATCH \
     -Wno-SELRANGE -Wno-WIDTHCONCAT -Wno-UNUSED -Wno-IMPLICIT -Wno-ASCRANGE -Wno-SYMRSVDWORD \
     -O2 -j "${JOBS:-8}" --top-module tile_tb -Mdir "$dir" -o sim \
-    $inc -f "$dir/files.f" "$here/tile_tb.sv" "$@" > "$dir/build.log" 2>&1 \
+    $inc -f "$dir/files.f" "$here/tile_tb.sv" $dual "$@" > "$dir/build.log" 2>&1 \
     || { tail -30 "$dir/build.log" | cut -c1-300; echo "BUILD FAILED ($dir/build.log)"; exit 1; }
 fi
 test -x "$dir/sim"

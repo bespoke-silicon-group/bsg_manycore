@@ -15,6 +15,7 @@ programs, each under a dozen timing conditions, take minutes.
     make test                      # build, then the three checks below
     make random N=2000             # more random programs per mode (default 300)
     make test REF=origin/master    # also build that revision's RTL and compare with it
+    make mutants                   # do the checks catch bugs put into the dual-issue logic?
 
 It needs Verilator 5 (or VCS, with `SIM=vcs`) and Python 3. There is no RISC-V toolchain
 involved: programs are generated as machine code. `BASEJUMP_STL_DIR` defaults to
@@ -57,10 +58,34 @@ revisions:
     python3 run.py plain 1 300 --ref build_vcs/new/sim
     python3 cases.py --ref build_vcs/new/sim
 
+## Dual issue
+
+The tree is built twice, with dual issue off (`build/new`) and on (`build/on`,
+`+define+BSG_VANILLA_DUAL_ISSUE=1`), and every check runs on both. Dual issue changes when
+things happen but not what happens, so for every program and timing condition the build with
+dual issue on must leave the same final state, send the same sequence of requests to the
+network, write the same sequence of values to every register and, where no remote
+interrupt comes in between, take the same number of trace interrupts as the build with it
+off. The generator makes many integer and FP
+instructions that can be issued together, and others that look alike and must not be
+(`s_pair` to `s_trace_toggle` in `rv.py`).
+
+`dual_cov.sv` counts what happened to pairs (issued, stalled for each reason, flushed, in ID
+or EXE when an interrupt was taken, at each place in a line, and so on); the sums are the
+`dualcov` line. The first number is pairs issued, and the checks fail if it is 0, because
+then they have compared nothing.
+
+`make mutants` (`mutants.py`) tests the tests: it puts 48 bugs into the dual-issue logic, one
+at a time, and expects `run.py` to notice each. 47 are noticed; the last one cannot change
+behaviour.
+
+The icache's pair marks have their own unit test in `../icache`.
+
 ## Reading the output
 
     mode plain pairs 6 seeds 1..300: 0 programs with findings
-    cycles: new 27371589  ref 27371589
+    cycles: new 27371589  ref 27371589  on 27240703
+    dualcov: 256233 649680 18809 ...
 
 `cycles` is the sum of the finish cycles over all runs, per simulator. A program with
 findings is listed with the timing condition and what differed, and its files stay in
@@ -75,6 +100,7 @@ rerun it by hand; `+trace +verbose` prints every instruction, register write and
 - `rv.py`: a small RV32IMAF assembler and the random program generator.
 - `run.py`, `cases.py`, `xinit.py`: the three checks.
 - `xcheck.sv`: the four-state checks for VCS.
+- `dual_cov.sv`, `mutants.py`: the dual-issue counters and the mutation check.
 - `build.sh`, `files.f.in`: build one simulator from a `v/` directory.
 
 ## Limits
