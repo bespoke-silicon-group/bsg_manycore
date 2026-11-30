@@ -40,7 +40,7 @@ module icache
     , input [pc_width_lp-1:0] pc_i
     , input [pc_width_lp-1:0] jalr_prediction_i
     , output [RV32_instr_width_gp-1:0] instr_o
-    // dual issue: instr_o and the instruction after it are issued together
+    // dual issue: instr_o and the instruction after it go to ID together
     , input dual_en_i
     , output dual_o
     , output [RV32_instr_width_gp-1:0] next_instr_o
