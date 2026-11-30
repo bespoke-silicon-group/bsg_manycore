@@ -11,10 +11,10 @@ The test reports `BSG_FINISH` with a count of 13 on success, or `BSG_FAIL` with
 the failing case number. Run it with `make trace_mip_csr_test_run`.
 
 `trace_dual_issue_test` covers dual issue (`v/vanilla_bean/dual_issue_pair.sv`):
-with the trace interrupt enabled, an integer instruction and the FP instruction
-after it must not be issued together, starting with the two right after the
-instruction that enables it. It checks the number of trace interrupts and the
-return address of each, and reports `BSG_FINISH` with a count of 4.
+with the trace interrupt enabled, an integer instruction, or an FLW, and the FP
+instruction after it must not be issued together, starting with the two right
+after the instruction that enables it. It checks the number of trace interrupts
+and the return address of each, and reports `BSG_FINISH` with a count of 8.
 
 ## Summary of Files
 1. `*.S`: Files containing RISC-V assembly code testing a specific function.

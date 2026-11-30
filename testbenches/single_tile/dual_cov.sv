@@ -1,25 +1,49 @@
 // Dual-issue event counters, bound into vanilla_core when the RTL has dual issue (build.sh).
-// Printed at the end with +cov as [DUALCOV]; the first counter is pairs issued.
-module tile_tb_dual_cov (input clk_i, input reset_i, input [25:0] ev);
-  localparam n = 26;
+// Printed at the end with +cov as [DUALCOV]; the first counter is pairs issued. [DUALLEVEL] is
+// the level of dual issue that the core was built with.
+module tile_tb_dual_cov (input clk_i, input reset_i, input [31:0] level, input [38:0] ev);
+  localparam n = 39;
   longint cnt [n];
   bit reset_seen = 0;
   always @(posedge clk_i) if (reset_i === 1'b1) reset_seen <= 1'b1;
   initial for (int i = 0; i < n; i++) cnt[i] = 0;
   always @(posedge clk_i) if (reset_seen && reset_i === 1'b0) for (int i = 0; i < n; i++) if (ev[i] === 1'b1) cnt[i] <= cnt[i] + 1;
   final if ($test$plusargs("cov")) begin
+    $display("[DUALLEVEL] %0d", level);
     $write("[DUALCOV]");
     for (int i = 0; i < n; i++) $write(" %0d", cnt[i]);
     $write("\n");
   end
 endmodule
-bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(reset_i), .ev({
+bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(reset_i), .level(dual_issue_p), .ev({
+`ifdef TILE_TB_FP_W2
+   (fdiv_fsqrt_yumi_li & float_rf_w2en & (fdiv_fsqrt_fflags_lo != '0) & (fpu_float_fflags_lo != '0)
+    & ((fdiv_fsqrt_fflags_lo & fpu_float_fflags_lo) == '0))               // 38 the same, both with flags, and different ones
+  ,(fdiv_fsqrt_yumi_li & float_rf_w2en)                                   // 37 an FDIV result written beside an FPU result
+`else // RTL with one write port
+   2'b0
+`endif
+  ,(fdiv_fsqrt_v_lo & fpu_float_v_lo)                                     // 36 an FDIV result and an FPU result in one cycle
+`ifdef TILE_TB_FP_W2
+  ,(id_first_only & id_r.decode.write_frd & ~stall_all & ~flush)          // 35 an FLW leaves ID before its FP instruction
+  ,(float_rf_wen & float_rf_w2en & (float_rf_waddr == float_rf_w2addr))   // 34 both write ports for one register
+  ,(id_r.dual & id_r.decode.write_frd & stall_id & float_dependency)      // 33 the FP instruction behind an FLW waits for the FP scoreboard
+  ,(id_issue & (|frs_forward_w2_v) & (frs1_forward_v | frs2_forward_v | frs3_forward_v)) // 32 forwards from both write ports
+  ,(id_issue & (|frs_forward_w2_v))                                       // 31 FP forward from the second write port
+  ,(float_rf_w2en & float_remote_load_resp_force_i)                       // 30 second write port beside a forced response
+  ,(float_rf_wen & float_rf_w2en)                                         // 29 both write ports in one cycle
+`else // RTL with one write port
+  ,7'b0
+`endif
+  ,(exe_r.dual & float_remote_load_in_exe & ~stall_all)                   // 28 an FLW and its FP instruction issued together, the FLW is remote
+  ,(exe_r.dual & exe_r.decode.write_frd & local_load_in_exe & ~stall_all) // 27 the same, the FLW is local
+  ,(id_r.dual & id_issue & id_r.decode.write_frd)                         // 26 FLW pairs issued
 `ifdef TILE_TB_DUAL_FIRST
-   (id_first_done_r & id_issue)                                           // 25 the second of two instructions leaves ID by itself
+  ,(id_first_done_r & id_issue)                                           // 25 the second of two instructions leaves ID by itself
   ,(id_first_done_r & interrupt_ready & ~stall_all)                       // 24 interrupt taken between the two instructions of a pair
   ,(id_first_only & ~stall_all & ~flush)                                  // 23 the first of two instructions leaves ID by itself
 `else // RTL in which the two always leave together
-   3'b0
+  ,3'b0
 `endif
   ,(id_r.dual & id_issue & id_r.fp.decode.read_frs3)                      // 22 pair with an FMA
   ,(id_r.dual & id_issue & id_r.decode.is_store_op)                       // 21 pair with a store

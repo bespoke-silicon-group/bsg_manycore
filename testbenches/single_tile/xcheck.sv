@@ -11,15 +11,15 @@ module tile_tb_xcheck
   (input clk_i, input reset_i
   ,input icache_v, input icache_w, input [pc_width_p-1:0] pc_n
   ,input reset_down, input dual, input id_dual, input exe_dual, input id_first_done
-  ,input int_w, input float_w
-  ,input [4:0] int_addr, input [4:0] float_addr
-  ,input [31:0] int_data, input [32:0] float_data
+  ,input int_w, input float_w, input float_w2
+  ,input [4:0] int_addr, input [4:0] float_addr, input [4:0] float_addr2
+  ,input [31:0] int_data, input [32:0] float_data, input [32:0] float_data2
   ,input req_v, input remote_req_s req);
 
   integer samples = 0, startup_unknown_pair = 0;
   always @(negedge clk_i) if (!reset_i) begin
     samples++;
-    assert (!$isunknown({icache_v, icache_w, int_w, float_w, req_v, id_dual, exe_dual, id_first_done})) else $fatal(1, "[XFAIL] control");
+    assert (!$isunknown({icache_v, icache_w, int_w, float_w, float_w2, req_v, id_dual, exe_dual, id_first_done})) else $fatal(1, "[XFAIL] control");
     if (icache_v && !icache_w) begin
       assert (!$isunknown(pc_n)) else $fatal(1, "[XFAIL] fetch pc=%h", pc_n);
       if (reset_down && $isunknown(dual)) startup_unknown_pair++;
@@ -30,6 +30,7 @@ module tile_tb_xcheck
       if (int_addr != 0) assert (!$isunknown(int_data)) else $fatal(1, "[XFAIL] int write data");
     end
     if (float_w) assert (!$isunknown({float_addr, float_data})) else $fatal(1, "[XFAIL] float write");
+    if (float_w2) assert (!$isunknown({float_addr2, float_data2})) else $fatal(1, "[XFAIL] float write, second port");
     if (req_v) begin
       assert (!$isunknown({req.write_not_read, req.is_amo_op, req.is_uncached_op, req.is_cache_op, req.load_info, req.reg_id, req.addr}))
         else $fatal(1, "[XFAIL] request control/address");
@@ -57,4 +58,9 @@ bind vanilla_core tile_tb_xcheck #(.pc_width_p(pc_width_lp)) tile_tb_xcheck_i
   ,.int_w(int_rf_wen), .float_w(float_rf_wen)
   ,.int_addr(int_rf_waddr), .float_addr(float_rf_waddr)
   ,.int_data(int_rf_wdata), .float_data(float_rf_wdata)
+`ifdef TILE_TB_FP_W2
+  ,.float_w2(float_rf_w2en), .float_addr2(float_rf_w2addr), .float_data2(float_rf_w2data)
+`else // RTL with one write port
+  ,.float_w2(1'b0), .float_addr2(5'b0), .float_data2(33'b0)
+`endif
   ,.req_v(remote_req_v_o), .req(remote_req_o));

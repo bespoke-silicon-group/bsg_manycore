@@ -1,10 +1,14 @@
 // The trace interrupt is taken after every instruction. With dual issue
-// (v/vanilla_bean/dual_issue_pair.sv) this must also hold for an integer instruction and the
-// FP instruction after it, which are otherwise issued together, including the two that
-// come right after the instruction that enables the trace interrupt.
+// (v/vanilla_bean/dual_issue_pair.sv) this must also hold for an integer instruction, or an
+// FLW, and the FP instruction after it, which are otherwise issued together, including the
+// two that come right after the instruction that enables the trace interrupt.
 
 #include "bsg_manycore_arch.h"
 #include "bsg_manycore_asm.h"
+
+.data
+flw_data:
+  .float 6.0, 7.0
 
 .section .text
 .option norvc
@@ -54,6 +58,35 @@ traced:
   bne t1, t4, fail
   fmv.x.s t5, f1
   li t4, 0x40400000 // 3.0
+  bne t5, t4, fail
+
+  // The same with an FLW in front of each FP instruction.
+  la s7, flw_data
+  la s9, traced_flw
+  addi s9, s9, 4
+  .balign 16
+  nop
+  nop
+  nop
+  csrs mie, s0
+traced_flw:
+  flw f3, 0(s7)
+  fadd.s f1, f1, f2
+  flw f4, 4(s7)
+  fadd.s f1, f1, f2
+  csrc mie, s0
+  csrw mip, zero
+
+  li t4, 8
+  bne s6, t4, fail
+  fmv.x.s t5, f1
+  li t4, 0x40a00000 // 5.0
+  bne t5, t4, fail
+  fmv.x.s t5, f3
+  li t4, 0x40c00000 // 6.0
+  bne t5, t4, fail
+  fmv.x.s t5, f4
+  li t4, 0x40e00000 // 7.0
   bne t5, t4, fail
 
   bsg_asm_finish_reg(IO_X_INDEX, s6)

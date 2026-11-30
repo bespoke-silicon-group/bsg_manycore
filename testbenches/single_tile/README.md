@@ -30,13 +30,17 @@ Everything is written to `build/`.
   nested. Each program runs under 5 to 17 timing conditions. Every run must end without an
   error, a failed assertion or a timeout, with no credit outstanding and both scoreboards
   empty, and the registers and memory that the program dumps at its end must be the same
-  under every timing condition.
-- **`make cases`** (`cases.py`). 148 directed programs for situations that random programs
+  under every timing condition. (Where remote interrupts arrive at fixed cycles, the handler
+  runs at another place of the program when the core is faster, and the icache refills its
+  lines in another order: there the instruction fetches are left out of the comparison of
+  requests.)
+- **`make cases`** (`cases.py`). 313 directed programs for situations that random programs
   rarely reach: a remote interrupt arriving in each of 128 consecutive cycles, the trace
   interrupt enabled by a CSR instruction that waits for a slow load, an icache that starts
   empty and refills slowly, a line of code rewritten by the host under the running core, a
-  freeze in mid-stream, a credit limit of 1 under back-pressure. Each has an expected
-  result.
+  freeze in mid-stream, a credit limit of 1 under back-pressure, forced load responses while
+  FLWs from DMEM keep the write port busy. Each has an expected
+  result. In 140 of them the stream of instructions is FLWs and FP instructions in turn.
 - **`make xinit`** (`xinit.py`, Verilator only). The runs are repeated from random initial
   values instead of zeros and must print the same, cycle for cycle. A result that depends on
   a variable nobody initialized can differ from one simulator to the next. A four-state
@@ -60,38 +64,52 @@ revisions:
 
 ## Dual issue
 
-The tree is built twice, with dual issue off (`build/new`) and on (`build/on`,
-`+define+BSG_VANILLA_DUAL_ISSUE=1`), and every check runs on both. Dual issue changes when
-things happen but not what happens, so for every program and timing condition the build with
+The tree is built three times: with dual issue off (`build/new`), with an integer
+instruction and the FP instruction after it issued together (`build/on1`,
+`+define+BSG_VANILLA_DUAL_ISSUE=1`), and with an FLW and the FP instruction after it issued
+together as well (`build/on2`, `=2`). Every check runs on all three. Dual issue changes when
+things happen but not what happens, so for every program and timing condition a build with
 dual issue on must leave the same final state, send the same sequence of requests to the
 network, write the same sequence of values to every register and, where no remote
 interrupt comes in between, take the same number of trace interrupts as the build with it
-off. The generator makes many integer and FP
-instructions that can be issued together, and others that look alike and must not be
-(`s_pair` to `s_trace_toggle` in `rv.py`).
+off. The generator makes many instructions that can be issued together, and others that look
+alike and must not be (`s_pair` to `s_trace_toggle` in `rv.py`; the ones with an FLW in
+front are `s_flw_pair` to `s_flw_pair_use`).
 
 The two instructions of a pair go into ID together, and the first one leaves by itself when
-only the second has to wait. So a pair should never be slower than its two instructions one
-after the other. Two of the directed cases (`first-dram`, `first-dmem`) hold the core to
-that where it matters most, an integer load in front of an FP instruction that waits: with
-dual issue on they may not take more cycles than with it off.
+only the second has to wait. So a pair does not wait in ID longer than its two instructions
+would one after the other. Five of the directed cases (`first-...`) hold the core to that
+where it matters most, a load in front of an FP instruction that waits, with the load an
+integer one or an FLW and the data in the DRAM, in DMEM or in both: with dual issue on they
+may not take more cycles than with it off. (A program can still take a cycle or two more
+with dual issue on. A load response from the network that is not forced is written in a
+cycle in which nothing else writes, and pairs leave fewer of those.)
 
 `dual_cov.sv` counts what happened to pairs (issued, stalled for each reason, flushed, in ID
-or EXE when an interrupt was taken, at each place in a line, the first instruction leaving
-by itself, and so on); the sums are the `dualcov` line. The first number is pairs issued,
-and the checks fail if it is 0, because then they have compared nothing.
+or EXE when an interrupt was taken, at each place in a line, with an FLW, writing through
+both ports of the FP regfile, the first instruction leaving by itself, and so on); the sums
+are the `dualcov` lines, one per level. The first number is pairs issued, and the checks fail
+if it is 0, because then they have compared nothing; at level 2 they also fail if no FLW pair
+left ID together (counters 27 and 28). The FLW pairs come beside the other snippets of a
+program, not in place of some of them, so the integer;FP pairs are as frequent as without
+them. A few rare events of level 1 are less frequent than in programs without FLW pairs (a
+forced integer response while a pair is in EXE: 42 against 179 in 200 programs of `plain`);
+raise N to see more of them.
 
-`make mutants` (`mutants.py`) tests the tests: it puts 57 bugs into the dual-issue logic, one
-at a time, and expects `run.py` to notice each, or else `cases.py`. 56 are noticed; the last
-one cannot change behaviour.
+`make mutants` (`mutants.py`) tests the tests: it puts 82 bugs into the dual-issue logic, one
+at a time, and expects `run.py` to notice each, or else `cases.py`. 81 are noticed; the last
+one cannot change behaviour. Most are built at level 2; the three that break the FP write
+port that the FPU shares with the loads are built at level 1.
 
-The icache's pair marks have their own unit test in `../icache`.
+The icache's pair marks have their own unit test in `../icache`, and the FP register file's
+two write ports theirs in `../regfile`.
 
 ## Reading the output
 
     mode plain pairs 6 seeds 1..300: 0 programs with findings
-    cycles: new 27402896  ref 27402896  on 27275843
-    dualcov: 256282 650264 21283 ...
+    cycles: new 28198525  ref 28198525  on1 28093181  on2 28048666
+    dualcov on1: 193471 546230 1724 ...
+    dualcov on2: 329331 1210540 4231 ...
 
 `cycles` is the sum of the finish cycles over all runs, per simulator. A program with
 findings is listed with the timing condition and what differed, and its files stay in

@@ -2,13 +2,17 @@
 """Mutation check of the dual-issue tests.
 
 Each mutant breaks one piece of the dual-issue logic in a copy of this tree's v/ directory.
-run.py must then report findings when it compares the mutant (in the role of dual issue on)
-with this tree's simulator with dual issue off, or else cases.py must: two mutants only make
-the first instruction of a pair wait for the second again, which costs cycles and nothing
-else, and the first-dram and first-dmem cases count those. A mutant that is not caught is a
-hole in the tests, or cannot change behaviour: pair_branch is the one of that kind (a branch
-as the first instruction of a pair is masked again when a line is written and when it is
-read).
+run.py must then report findings when it compares
+the mutant (in the role of dual issue on) with this tree's simulator with dual issue off, or
+else cases.py must. A few only cost cycles, and the checks of cycles and counters in the
+cases catch those: first_never, first_mask and first_flw_own make an instruction of a pair
+wait where it need not, w2_fdiv_wait does so to an FDIV result, flw_split sends every FLW
+ahead of its FP instruction, and flw_never never pairs an FLW. Each mutant is built at
+level 2, except the p1_ ones: those break the FP write port that the FPU shares with the
+loads below level 2, and are built at level 1. A mutant that is
+not caught is a hole in the tests, or cannot change behaviour: pair_branch is the one of that
+kind (a branch as the first instruction of a pair is masked again when a line is written and
+when it is read).
 
 usage: mutants.py [name ...]      (make mutants)
 One line per mutant. The exit status is 0 if all but pair_branch are caught.
@@ -26,9 +30,9 @@ M = {
  'bypass':      (VC, "assign stall_bypass_fp = id_fp.decode.is_fp_op & stall_bypass_fp_frs;", "assign stall_bypass_fp = id_r.decode.is_fp_op & stall_bypass_fp_frs;"),
  'local_load':  (VC, "((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)", "((id_r.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)"),
  'local_load2': (VC, "|(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)", "|(id_fp.decode.read_frs2 & id_rs2_equal_exe_rd & exe_r.decode.write_frd)"),
- 'sb_src':      (VC, ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)", ",.src_id_i({id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)"),
- 'sb_dest':     (VC, ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)", ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_r.instruction.rd)"),
- 'sb_reads':    (VC, ",.op_reads_rf_i({id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1})", ",.op_reads_rf_i({id_r.decode.read_frs3, id_r.decode.read_frs2, id_r.decode.read_frs1})"),
+ 'sb_src':      (VC, "{id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};", "{id_r.instruction.rd, id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1};"),
+ 'sb_dest':     (VC, ",.dest_id_i(id_fp.instruction.rd)", ",.dest_id_i(id_r.instruction.rd)"),
+ 'sb_reads':    (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{id_r.dual & id_r.decode.write_frd, id_r.decode.read_frs3, id_r.decode.read_frs2, id_r.decode.read_frs1};"),
  'sb_writes':   (VC, ",.op_writes_rf_i(id_fp.decode.write_frd)", ",.op_writes_rf_i(id_r.decode.write_frd)"),
  'fwd1':        (VC, "assign frs1_forward_v = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_wen;", "assign frs1_forward_v = id_fp.decode.read_frs1 & (id_rs1 == float_rf_waddr) & float_rf_wen;"),
  'fwd3':        (VC, "assign frs3_forward_v = id_fp.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;", "assign frs3_forward_v = id_r.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;"),
@@ -67,6 +71,24 @@ M = {
  'pair_fcvt':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FCVT_S_W, `RV32_FMV_W_X: begin"),
  'pair_fdiv':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FDIV_S, `RV32_FSQRT_S: begin"),
  'pair_fcmp':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FEQ_S, `RV32_FLT_S, `RV32_FLE_S, `RV32_FMV_X_W: begin"),
+ # with an FLW in front (dual issue level 2)
+ 'w2_never':    (VC, "assign float_rf_w2en = fpu_own_port_lp & fpu_float_v_lo;", "assign float_rf_w2en = 1'b0;"),
+ 'w2_fdiv':     (VC, "fcsr_fflags_li[1] = (fcsr_fflags_v_li[1] ? fcsr_fflags_li[1] : '0) | fpu_float_fflags_lo;", "fcsr_fflags_li[1] = fpu_float_fflags_lo;"),
+ 'w2_fdiv_wait': (VC, "    else if (fdiv_fsqrt_v_lo & ~(float_rf_w2en & (float_rf_w2addr == fdiv_fsqrt_rd_lo))) begin", "    else if (fdiv_fsqrt_v_lo & ~float_rf_w2en) begin"),
+ 'w2_fdiv_same': (VC, "    else if (fdiv_fsqrt_v_lo & ~(float_rf_w2en & (float_rf_w2addr == fdiv_fsqrt_rd_lo))) begin", "    else if (fdiv_fsqrt_v_lo) begin"),
+ 'w2_fflags':   (VC, "| fpu_float_fflags_lo;\n      fcsr_fflags_v_li[1] = 1'b1;", "| fpu_float_fflags_lo;"),
+ 'w2_fwd1':     (VC, "assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[0] = 1'b0;"),
+ 'w2_fwd2':     (VC, "assign frs_forward_w2_v[1] = id_fp.decode.read_frs2 & (id_frs2 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[1] = 1'b0;"),
+ 'w2_fwd3':     (VC, "assign frs_forward_w2_v[2] = id_fp.decode.read_frs3 & (id_frs3 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[2] = 1'b0;"),
+ 'w2_fwd_addr': (VC, "assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_w2en;"),
+ 'w2_stall':    (VC, "& (mem_ctrl_r.write_frd | (fpu1_v_r & ~fpu_own_port_lp));", "& fpu1_v_r & ~fpu_own_port_lp;"),
+ 'sb_flw_off':  (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{1'b0, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};"),
+ 'sb_flw_id':   (VC, "{id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};", "{id_fp.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};"),
+ 'flw_rs1':     (DP, "    & (next_instr_i.rs1 != flw_rd)\n", ""),
+ 'flw_rs2':     (DP, "    & (next_instr_i.rs2 != flw_rd)\n", ""),
+ 'flw_rs3':     (DP, "    & ~(fp_reads_rs3 & (next_instr_i[31:27] == flw_rd))\n", ""),
+ 'flw_rd':      (DP, "    & (next_instr_i.rd != flw_rd);", "    ;"),
+ 'flw_fsw':     (DP, "wire flw_side = (instr_i ==? `RV32_FLW_S)", "wire flw_side = ((instr_i ==? `RV32_FLW_S) | (instr_i ==? `RV32_FSW_S))"),
  # the first of two instructions leaves ID without the second
  'first_twice': (VC, "else if (id_r.decode.is_fp_op | id_first_done_r) begin", "else if (id_r.decode.is_fp_op) begin"),
  'first_dual':  (VC, "      dual: id_r.dual & ~id_first_only,\n", "      dual: id_r.dual,\n"),
@@ -75,21 +97,33 @@ M = {
  'first_stall': (VC, "else if (id_first_only & ~stall_all & ~flush) begin", "else if (id_first_only & ~flush) begin"),
  'first_req':   (VC, "wire memory_op_issued = id_remote_req_op & id_issue_int;", "wire memory_op_issued = id_remote_req_op & id_issue;"),
  'first_fp':    (VC, "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int & stall_id_fp;", "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int;"),
- # these two change speed only: the first instruction waits for the second again
+ 'first_flw_dep': (VC, "    | float_dependency_first\n", ""),
+ # these change speed only: the first instruction waits for the second again, the second
+ # one for the load of the first, or a load that comes back for the FPU to be idle
  'first_never': (VC, "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int & stall_id_fp;", "assign id_first_only = 1'b0;"),
  'first_mask':  (VC, "wire stall_id = (stall_id_int & ~id_first_done_r) | stall_id_fp;", "wire stall_id = stall_id_int | stall_id_fp;"),
+ 'w2_resp_wait': (VC, "    else if (fpu_float_v_lo & ~fpu_own_port_lp) begin", "    else if (fpu_float_v_lo) begin"),
+ # FLW pairs that never form, or never leave ID together (the FLW always goes ahead alone)
+ 'flw_never':   (IC, ".flw_p(dual_issue_p >= 2)", ".flw_p(dual_issue_p > 2)"),
+ 'flw_split':   (VC, "  wire stall_id_fp = stall_depend_long_op_fp", "  wire stall_id_fp = (id_r.dual & id_r.decode.write_frd & ~id_first_done_r) | stall_depend_long_op_fp"),
+ # the FP write port that the FPU shares with the loads (#804), built at level 1, where it is shared
+ 'p1_resp_fpu': (VC, "(flw_wb_ctrl_r.valid | (fpu_float_v_lo & ~fpu_own_port_lp))", "flw_wb_ctrl_r.valid", 1),
+ 'p1_fpu1_wait': (VC, "(mem_ctrl_r.write_frd | (fpu1_v_r & ~fpu_own_port_lp))", "mem_ctrl_r.write_frd", 1),
+ 'p1_fpu_port': (VC, "    else if (fpu_float_v_lo & ~fpu_own_port_lp) begin", "    else if (1'b0) begin", 1),
+ 'first_flw_own': (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3,", "{id_r.dual & id_r.decode.write_frd, id_fp.decode.read_frs3,"),
 }
 MODES = [('plain', 40), ('irq', 40), ('far', 24), ('nest', 24)]
 
 def build(name):
-    f, old, new = M[name]
+    f, old, new = M[name][:3]
+    level = M[name][3] if len(M[name]) > 3 else 2
     d = '%s/mut/%s' % (BUILD, name)
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(V, d + '/v')
     s = open(os.path.join(V, f)).read()
     assert s.count(old) == 1, (name, s.count(old))
     open(os.path.join(d, 'v', f), 'w').write(s.replace(old, new))
-    r = subprocess.run([HERE + '/build.sh', d, d + '/v', '+define+BSG_VANILLA_DUAL_ISSUE=1'], capture_output=True, text=True)
+    r = subprocess.run([HERE + '/build.sh', d, d + '/v', '+define+BSG_VANILLA_DUAL_ISSUE=%d' % level], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(d + '/sim'):
         return 'BUILD FAILED: ' + (r.stdout + r.stderr)[-300:]
     return None
@@ -108,6 +142,9 @@ def test(name):
         if k != 0:
             what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:2]
             return 'caught in mode %s (%d of %d programs): %s' % (mode, k, n, ' / '.join(w[:150] for w in what))
+        cover = [l for l in r.stdout.splitlines() if l.startswith(('no pairs were issued', 'no FLW pair left'))]
+        if cover:
+            return 'caught in mode %s by the coverage check: %s' % (mode, cover[0])
     # the directed cases
     r = subprocess.run([sys.executable, HERE + '/cases.py', '--sim', BUILD + '/new/sim', '--on', d + '/sim'],
                        capture_output=True, text=True, env=dict(os.environ, BUILD=d))
@@ -118,6 +155,9 @@ def test(name):
     if k != 0:
         what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:1]
         return 'caught by the cases (%d of %s): %s' % (k, last[0].split()[0], ' / '.join(w[:150] for w in what))
+    cover = [l for l in r.stdout.splitlines() if l.startswith('no pairs issued')]
+    if cover:
+        return 'caught by the coverage check of the cases: %s' % cover[0]
     return 'NOT CAUGHT'
 
 if __name__ == '__main__':
