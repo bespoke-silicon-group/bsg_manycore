@@ -44,7 +44,8 @@ module vanilla_core
 
     , parameter debug_p=0
 
-    // Issue an FP instruction together with the integer instruction before it (dual_issue_pair.sv).
+    // Issue an FP instruction together with the integer instruction before it (1), also when
+    // that one is an FLW (2). See dual_issue_pair.sv.
     , parameter dual_issue_p=`BSG_VANILLA_DUAL_ISSUE
   )
   (
@@ -354,6 +355,7 @@ module vanilla_core
     ,.clear_id_i(int_sb_clear_id)
 
     ,.dependency_o(int_dependency)
+    ,.src_dependency_o()
   );
 
 
@@ -362,6 +364,17 @@ module vanilla_core
   logic float_rf_wen;
   logic [reg_addr_width_lp-1:0] float_rf_waddr;
   logic [fpu_recoded_data_width_gp-1:0] float_rf_wdata;
+
+  // Dual issue with FLW: the FLW and the FP instruction issued with it write in the same
+  // cycle. The result of the FPU has a second write port.
+  localparam float_rf_ws_lp = (dual_issue_p >= 2) ? 2 : 1;
+  localparam bit fpu_own_port_lp = (float_rf_ws_lp == 2);  // FPU2 does not share the load port
+  logic float_rf_w2en;
+  logic [reg_addr_width_lp-1:0] float_rf_w2addr;
+  logic [fpu_recoded_data_width_gp-1:0] float_rf_w2data;
+  wire [1:0] float_rf_w_v = {float_rf_w2en, float_rf_wen};
+  wire [1:0][reg_addr_width_lp-1:0] float_rf_w_addr = {float_rf_w2addr, float_rf_waddr};
+  wire [1:0][fpu_recoded_data_width_gp-1:0] float_rf_w_data = {float_rf_w2data, float_rf_wdata};
  
   logic [2:0] float_rf_read;
   logic [2:0][fpu_recoded_data_width_gp-1:0] float_rf_rdata;
@@ -370,14 +383,15 @@ module vanilla_core
     .width_p(fpu_recoded_data_width_gp)
     ,.els_p(RV32_reg_els_gp)
     ,.num_rs_p(3)
+    ,.num_ws_p(float_rf_ws_lp)
     ,.x0_tied_to_zero_p(0)
   ) float_rf (
     .clk_i(clk_i)
     ,.reset_i(reset_i)
 
-    ,.w_v_i(float_rf_wen)
-    ,.w_addr_i(float_rf_waddr)
-    ,.w_data_i(float_rf_wdata)
+    ,.w_v_i(float_rf_w_v[0+:float_rf_ws_lp])
+    ,.w_addr_i(float_rf_w_addr[0+:float_rf_ws_lp])
+    ,.w_data_i(float_rf_w_data[0+:float_rf_ws_lp])
 
     ,.r_v_i(float_rf_read)
     ,.r_addr_i({if_fp.instruction[31:27], if_fp.instruction.rs2, if_fp.instruction.rs1})
@@ -388,24 +402,34 @@ module vanilla_core
   // FP scoreboard
   //
   logic float_dependency;
+  logic [3:0] float_src_dependency;
   logic float_sb_score;
   logic [reg_addr_width_lp-1:0] float_sb_score_id;
   logic float_sb_clear;
   logic [reg_addr_width_lp-1:0] float_sb_clear_id;
 
+  // Dual issue with FLW: two FP destinations are in ID. The FLW's is checked on a fourth
+  // source port: a destination and a source wait for the same things in the scoreboard.
+  // (Until the FLW has left: then the load that it waits for can be its own.)
+  localparam float_sb_srcs_lp = (dual_issue_p >= 2) ? 4 : 3;
+  wire [3:0][reg_addr_width_lp-1:0] float_sb_src_id =
+    {id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};
+  wire [3:0] float_sb_src_v =
+    {id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};
+
   scoreboard #(
     .els_p(RV32_reg_els_gp)
     ,.x0_tied_to_zero_p(0)
-    ,.num_src_port_p(3)
+    ,.num_src_port_p(float_sb_srcs_lp)
     ,.num_clear_port_p(1)
   ) float_sb (
     .clk_i(clk_i)
     ,.reset_i(reset_i)
   
-    ,.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})
+    ,.src_id_i(float_sb_src_id[0+:float_sb_srcs_lp])
     ,.dest_id_i(id_fp.instruction.rd)
 
-    ,.op_reads_rf_i({id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1})
+    ,.op_reads_rf_i(float_sb_src_v[0+:float_sb_srcs_lp])
     ,.op_writes_rf_i(id_fp.decode.write_frd)
 
     ,.score_i(float_sb_score)
@@ -415,7 +439,13 @@ module vanilla_core
     ,.clear_id_i(float_sb_clear_id)
 
     ,.dependency_o(float_dependency)
+    ,.src_dependency_o(float_src_dependency[0+:float_sb_srcs_lp])
   );
+
+  // (below level 2 there is no fourth source port)
+  if (float_sb_srcs_lp < 4) begin: no_flw_dest
+    assign float_src_dependency[3] = 1'b0;
+  end
 
   // FCSR
   //
@@ -594,11 +624,20 @@ module vanilla_core
   logic [fpu_recoded_data_width_gp-1:0] frs2_to_fp_exe;
   logic [fpu_recoded_data_width_gp-1:0] frs3_to_fp_exe;
 
+  // The second write port of the FP regfile is forwarded first, in front of what was read.
+  logic [2:0] frs_forward_w2_v;
+  logic [2:0][fpu_recoded_data_width_gp-1:0] frs_w2_val;
+  wire [2:0][fpu_recoded_data_width_gp-1:0] frs_val = {float_rf_rdata[2], float_rf_rdata[1], frs1_select_val};
+
+  for (genvar i = 0; i < 3; i++) begin: w2_fwd
+    assign frs_w2_val[i] = frs_forward_w2_v[i] ? float_rf_w2data : frs_val[i];
+  end
+
   bsg_mux #(
     .els_p(2)
     ,.width_p(fpu_recoded_data_width_gp)
   ) frs1_fwd_mux (
-    .data_i({float_rf_wdata, frs1_select_val})
+    .data_i({float_rf_wdata, frs_w2_val[0]})
     ,.sel_i(frs1_forward_v)
     ,.data_o(frs1_to_fp_exe)
   );
@@ -607,7 +646,7 @@ module vanilla_core
     .els_p(2)
     ,.width_p(fpu_recoded_data_width_gp)
   ) frs2_fwd_mux (
-    .data_i({float_rf_wdata, float_rf_rdata[1]})
+    .data_i({float_rf_wdata, frs_w2_val[1]})
     ,.sel_i(frs2_forward_v)
     ,.data_o(frs2_to_fp_exe)
   );
@@ -616,7 +655,7 @@ module vanilla_core
     .els_p(2)
     ,.width_p(fpu_recoded_data_width_gp)
   ) frs3_fwd_mux (
-    .data_i({float_rf_wdata, float_rf_rdata[2]})
+    .data_i({float_rf_wdata, frs_w2_val[2]})
     ,.sel_i(frs3_forward_v)
     ,.data_o(frs3_to_fp_exe)
   );
@@ -1442,7 +1481,12 @@ module vanilla_core
   wire rs1_sb_clear_now = id_r.decode.read_rs1 & (id_rs1 == int_sb_clear_id) & int_sb_clear & id_rs1_non_zero; 
   wire frs2_sb_clear_now = id_r.decode.read_frs2 & (id_rs2 == float_sb_clear_id) & float_sb_clear;
 
+  // An FLW in front of an FP instruction waits for its own destination, not for what the
+  // FP instruction waits for.
+  wire float_dependency_first = float_src_dependency[3];
+
   assign stall_depend_long_op_int = int_dependency
+    | float_dependency_first
     | (id_r.decode.is_fp_op
         ? rs1_sb_clear_now
         : frs2_sb_clear_now);
@@ -1597,6 +1641,9 @@ module vanilla_core
   assign frs1_forward_v = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_wen;
   assign frs2_forward_v = id_fp.decode.read_frs2 & (id_frs2 == float_rf_waddr) & float_rf_wen;
   assign frs3_forward_v = id_fp.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;
+  assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_w2addr) & float_rf_w2en;
+  assign frs_forward_w2_v[1] = id_fp.decode.read_frs2 & (id_frs2 == float_rf_w2addr) & float_rf_w2en;
+  assign frs_forward_w2_v[2] = id_fp.decode.read_frs3 & (id_frs3 == float_rf_w2addr) & float_rf_w2en;
 
   // EXE forwarding mux control logic
   // [0] = exe
@@ -2022,7 +2069,9 @@ module vanilla_core
   // FLW_WB and written next cycle. Holding the older result instead could
   // let a younger FLW to the same register write first and be overwritten.
   // A buffered response clears its scoreboard entry when written.
-  wire flw_resp_to_flw_wb = float_remote_load_resp_force_i & (flw_wb_ctrl_r.valid | fpu_float_v_lo);
+  // At dual issue level 2 FPU2 has a write port of its own (see FP_WB).
+  wire flw_resp_to_flw_wb = float_remote_load_resp_force_i
+    & (flw_wb_ctrl_r.valid | (fpu_float_v_lo & ~fpu_own_port_lp));
 
   always_comb begin
     // Update control even during stalls: a held MEM supplies a bubble
@@ -2060,7 +2109,10 @@ module vanilla_core
   always_comb begin
     // While a response waits in FLW_WB, nothing else may reach the port in the next cycle:
     // a DMEM FLW in MEM (it would need FLW_WB) and an op in FPU1 (it would reach FPU2) wait.
-    stall_remote_flw_wb = flw_resp_to_flw_wb & (mem_ctrl_r.write_frd | fpu1_v_r);
+    // At level 2 FPU2 writes through the second port, so an op in FPU1 does not ask for this
+    // stall; it still waits when an FLW in MEM asks for it, as stall_all holds both.
+    stall_remote_flw_wb = flw_resp_to_flw_wb
+      & (mem_ctrl_r.write_frd | (fpu1_v_r & ~fpu_own_port_lp));
     float_remote_load_resp_yumi_o = flw_resp_to_flw_wb;
     fdiv_fsqrt_yumi_li = 1'b0;
 
@@ -2083,7 +2135,7 @@ module vanilla_core
       float_sb_clear = flw_wb_ctrl_r.clear_sb;
       float_sb_clear_id = flw_wb_ctrl_r.rd_addr;
     end
-    else if (fpu_float_v_lo) begin
+    else if (fpu_float_v_lo & ~fpu_own_port_lp) begin
       float_rf_wen = 1'b1;
       float_rf_waddr = fpu_float_rd_lo;
       float_rf_wdata = fpu_float_result_lo;
@@ -2100,7 +2152,11 @@ module vanilla_core
       float_sb_clear = 1'b1;
       float_sb_clear_id = float_remote_load_resp_rd_i;
     end
-    else if (fdiv_fsqrt_v_lo) begin
+    else if (fdiv_fsqrt_v_lo & ~(float_rf_w2en & (float_rf_w2addr == fdiv_fsqrt_rd_lo))) begin
+      // At level 2 also beside an FPU result on the second port (see there for the flags),
+      // but not beside one for the same register. That result is older; the FDIV's would win
+      // and the register would end right, but waiting a cycle writes the older one first,
+      // so that every register takes the values it takes with one port.
       fdiv_fsqrt_yumi_li = 1'b1;
       float_rf_wen = 1'b1;
       float_rf_waddr = fdiv_fsqrt_rd_lo;
@@ -2119,7 +2175,23 @@ module vanilla_core
       float_sb_clear = 1'b1;
       float_sb_clear_id = float_remote_load_resp_rd_i;
     end
+
+    // The second write port (level 2) has FPU2's result. fcsr accrues flags by OR, so the
+    // flags of an FDIV result written through the first port in this cycle are ORed with
+    // the FPU's.
+    if (float_rf_w2en) begin
+      fcsr_fflags_li[1] = (fcsr_fflags_v_li[1] ? fcsr_fflags_li[1] : '0) | fpu_float_fflags_lo;
+      fcsr_fflags_v_li[1] = 1'b1;
+    end
   end
+
+  // Second write port (level 2): FPU2's result, in the cycle in which it arrives.
+  // If the first port writes the same register in this cycle, it writes a load response,
+  // which is the younger value (a pending load holds younger FP writers of its register
+  // in ID), and the first port wins (regfile_synth).
+  assign float_rf_w2en = fpu_own_port_lp & fpu_float_v_lo;
+  assign float_rf_w2addr = fpu_float_rd_lo;
+  assign float_rf_w2data = fpu_float_result_lo;
 
   // fpu_float stall control
   assign stall_fpu1_li = stall_all;
@@ -2144,11 +2216,13 @@ module vanilla_core
 
       assert(~id_r.decode.unsupported) else $error("Unsupported instruction: %8x", id_r.instruction);
 
-      assert(~(flw_wb_ctrl_r.valid & fpu_float_v_lo)) else $error("FLW_WB and FPU2 both have a result for the FP write port.");
+      // (at level 2 FPU2 has a write port of its own)
+      assert(~(flw_wb_ctrl_r.valid & fpu_float_v_lo & ~fpu_own_port_lp))
+        else $error("FLW_WB and FPU2 both have a result for the FP write port.");
 
       // dual issue: the integer side and the FP side need nothing from each other.
       if (id_r.dual) begin
-        assert(~(id_r.decode.is_fp_op | id_r.decode.read_frs2 | id_r.decode.write_frd | id_r.decode.is_imul_op
+        assert(~(id_r.decode.is_fp_op | id_r.decode.read_frs2 | id_r.decode.is_imul_op
                  | id_r.decode.is_branch_op | id_r.decode.is_jal_op | id_r.decode.is_jalr_op
                  | id_r.decode.is_csr_op | id_r.decode.is_mret_op))
           else $error("Dual issue: %8x cannot be issued with the next instruction.", id_r.instruction);
@@ -2161,7 +2235,29 @@ module vanilla_core
   end
   // synopsys translate_on
 
-
+`ifndef BSG_HIDE_FROM_SYNTHESIS
+  // dual issue level 2
+  always_ff @ (negedge clk_i) begin
+    if (~reset_i) begin
+      // An FLW in front of an FP instruction: the FP instruction neither reads nor writes what
+      // it loads.
+      if (id_r.dual & id_r.decode.write_frd) begin
+        assert((dual_issue_p >= 2) & id_r.decode.is_load_op
+               & ~(id_fp.decode.read_frs1 & (id_frs1 == id_rd))
+               & ~(id_fp.decode.read_frs2 & (id_frs2 == id_rd))
+               & ~(id_fp.decode.read_frs3 & (id_frs3 == id_rd))
+               & (id_fp.instruction.rd != id_rd))
+          else $error("Dual issue: %8x cannot be issued with the next instruction, %8x.", id_r.instruction, id_fp.instruction);
+      end
+      // Two writes to one FP register in a cycle: the first port has a load response, the
+      // younger value, which wins (see FP_WB).
+      if (float_rf_wen & float_rf_w2en & (float_rf_waddr == float_rf_w2addr)) begin
+        assert(select_remote_flw | (flw_wb_ctrl_r.valid & flw_wb_ctrl_r.clear_sb))
+          else $error("Two writes to f%0d in one cycle, and the first is not a load response.", float_rf_waddr);
+      end
+    end
+  end
+`endif
 
 endmodule
 

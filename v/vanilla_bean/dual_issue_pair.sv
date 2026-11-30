@@ -11,6 +11,7 @@
 
 module dual_issue_pair
   import bsg_vanilla_pkg::*;
+  #(parameter flw_p = 0) // FLW can be the first of the two (see below)
   (
     input instruction_s instr_i
     , input instruction_s next_instr_i
@@ -18,7 +19,8 @@ module dual_issue_pair
   );
 
   // The first instruction stays on the integer side:
-  // - no FLW or FSW, which use the FP regfile, and no MUL, which uses the multiplier of the FPU.
+  // - no FSW, which reads the FP regfile, and no MUL, which uses the multiplier of the FPU.
+  //   (FLW: below.)
   // - no branch or jump, which may have to cancel the next instruction.
   // - no CSR instruction, which may change the rounding mode or the interrupt enables.
   // Divides, atomics, fences and cache operations are left out to keep this simple.
@@ -42,14 +44,19 @@ module dual_issue_pair
   // computed by fpu_float. As integer and FP registers are separate, it does not depend
   // on the first one.
   logic fp_side;
+  logic fp_reads_rs3;
 
   always_comb begin
+    fp_reads_rs3 = 1'b0;
     unique casez (next_instr_i)
       `RV32_FADD_S,  `RV32_FSUB_S,   `RV32_FMUL_S,
       `RV32_FSGNJ_S, `RV32_FSGNJN_S, `RV32_FSGNJX_S,
-      `RV32_FMIN_S,  `RV32_FMAX_S,
+      `RV32_FMIN_S,  `RV32_FMAX_S: begin
+        fp_side = 1'b1;
+      end
       `RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin
         fp_side = 1'b1;
+        fp_reads_rs3 = 1'b1;
       end
       default: begin
         fp_side = 1'b0;
@@ -57,6 +64,17 @@ module dual_issue_pair
     endcase
   end
 
-  assign dual_o = int_side & fp_side;
+  // With flw_p, the first instruction can also be an FLW. It goes down the integer side like
+  // any load, and writes its FP register in the cycle in which the second instruction writes
+  // its own; the FP regfile has a second write port for that. The two must not meet in one
+  // register: the second instruction neither reads what the FLW loads, nor writes it.
+  wire [RV32_reg_addr_width_gp-1:0] flw_rd = instr_i.rd;
+  wire flw_side = (instr_i ==? `RV32_FLW_S)
+    & (next_instr_i.rs1 != flw_rd)
+    & (next_instr_i.rs2 != flw_rd)
+    & ~(fp_reads_rs3 & (next_instr_i[31:27] == flw_rd))
+    & (next_instr_i.rd != flw_rd);
+
+  assign dual_o = fp_side & (int_side | ((flw_p != 0) & flw_side));
 
 endmodule

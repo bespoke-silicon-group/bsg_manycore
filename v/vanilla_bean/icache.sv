@@ -181,7 +181,9 @@ module icache
         assign dual = 1'b0; // the next instruction is in another line
       end
       else begin: pair
-        dual_issue_pair pair0 (
+        dual_issue_pair #(
+          .flw_p(dual_issue_p >= 2)
+        ) pair0 (
           .instr_i(instr)
           ,.next_instr_i({w_line[i+1].instr31to2, 2'b11})
           ,.dual_o(dual)
