@@ -2,7 +2,7 @@
 
 This file carries over a design conversation so that work can continue inside the `bsg_manycore` repository. Read it fully before proposing or writing anything. It is meant to live at `docs/dual_issue/HANDOFF.md`, with the model in `docs/dual_issue/model/`. Unprefixed line numbers such as `:1625` refer to `v/vanilla_bean/vanilla_core.sv` at commit `fe04697c` (28 Nov 2026), before any dual-issue change; re-check them if the tree has moved.
 
-Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design.
+Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID.
 
 ## 1. Goal
 
@@ -13,6 +13,7 @@ Make the vanilla core (`v/vanilla_bean/`) a dual-issue in-order processor, start
 Done
 - The code reading in section 4 was checked against the RTL at `fe04697c`: line references and latencies are right.
 - **Base int;FP pairing is in RTL** (5.2, 5.3, 5.9), off by default. It is turned on by building with `+define+BSG_VANILLA_DUAL_ISSUE=1`. Changed: `vanilla_core.sv`, `icache.sv`, `bsg_vanilla_pkg.sv`, `bsg_vanilla_defines.svh` (+202 -44 lines) and the new `dual_issue_pair.sv` (62 lines).
+- **The first instruction of a pair does not wait for the second** (5.7, 5.10): it leaves ID by itself when only the FP instruction has to wait. One flop, and 66 lines added and 17 removed in `vanilla_core.sv`. Tested as in 11.4; not reviewed yet.
 - It is tested in simulation, on and off, and was reviewed independently (section 11). With it off, every regression and random run was cycle for cycle what it was before; the synthesized netlists have not been compared.
 - The model was checked against the RTL: same cycles per iteration on every loop tried (6.1).
 - Plan steps 1 and 2 were measured as far as this repository allows (8.1, 8.2).
@@ -150,6 +151,8 @@ A pair issues as a unit. An FLW paired with an FP op that is waiting on an earli
 
 For the base int;FP pairing, splitting is worth nothing on the corpus (`perf/split_study.py`, the model's rules with this one change, group's GCC 9.2): 5% of the pairs (retuned flags) to 17% (unrolling only) wait for their FP half with the integer half ready, but the loops take the same number of cycles when such pairs may split, 649 and 676. The FP chain sets the pace, not the integer half. Look again with FLW;FP, where the half that is held back is a load.
 
+**It does not take FLW;FP.** In the base pairing the first instruction can be a load too, and an FP instruction that waits for an FP load then holds it back. `flw f8; lw x10; fadd.s f1,f1,f8; add x11,x11,x10`, 64 times on one tile: 409 cycles with dual issue off, 472 with the pair issued as a unit. With the data in the DRAM (response latency 30) it is 2520 against 4696, because the two loads follow one another instead of being on their way together. So a pair could be slower than no pair. On the loops of 6.1 and in the repository's regression this never shows: there the first instruction of a pair is a pointer bump or a counter, and nothing waits for those. The split was built after all (5.10). It is small, and with it the first instruction of a pair leaves ID exactly when it would have left alone.
+
 ### 5.8 Verification approach proposed
 
 - Feature behind a parameter, off by default; with it off the design must be unchanged.
@@ -168,6 +171,18 @@ Where the RTL differs from 5.2 and 5.3, and why.
 - **FP side of ID**: `id_signals_s` has `dual` and `fp` (`id_fp_signals_s`: instruction and decode). FP-side logic reads the wire `id_fp`, which is `id_r.fp`, or `id_r.instruction`/`id_r.decode` when the parameter is off. The duplicate FP view is then unused and can be optimized away; synthesized flop or netlist equivalence has not been checked.
 - **Two decoders, then a mux** (not a mux, then a decoder): the second `cl_decode` works on the next word in parallel with the first, and `dual` selects afterwards. The path into ID grows by one mux.
 - Assertions in `vanilla_core.sv` check, for every pair in ID, what the pipeline relies on: neither half needs the other's side, and the trace interrupt is off.
+
+### 5.10 As built: the first instruction of a pair does not wait
+
+Where the RTL differs from 5.1, which has one `stall_id` for both instructions of a pair.
+
+- **Two stalls.** `stall_id_int` is everything that holds the instruction on the integer side of ID, `stall_id_fp` everything that holds the one on the FP side: the terms that were there, sorted. The three that have a part on each side (`stall_depend_long_op`, `stall_depend_local_load`, `stall_bypass`) are written in two parts. Without dual issue, and for an instruction that is alone in ID, both sides are that instruction and both hold it, as before.
+- **The first instruction leaves by itself** when it can go and only the FP instruction has to wait (`id_first_only`). It goes to EXE as an instruction that came alone. One flop, `id_first_done_r`, marks the entry in ID from then on, and masks the stalls of the integer side. Fetch waits, as in any stall.
+- **The FP instruction leaves later** like an FP instruction that came alone: FP_EXE takes it, and EXE gets the entry that keeps track of the next PC, with the PC of the second word. So EXE, MEM, WB, the FPU and the interrupt logic see two single instructions, and nothing behind ID changes. An interrupt between the two returns to the FP instruction.
+- The two leave together whenever both can, and the FP instruction never leaves before the first one.
+- ID is not two slots that shift. After the first instruction has left, nothing new enters ID until the FP instruction leaves. With the pairings of 5.1 that loses nothing, as an FP instruction is never the first of a pair. And the PC still moves by one or two words as the mark says, so the stall logic stays out of the next-PC logic.
+- Cost: one flop, a mask and an OR more in `stall_id`, and a `+1` on the PC that goes to EXE with the FP instruction. Not synthesized. If the mask turns out to be on the critical path, it can go into the ID register instead (clear the first instruction's decode when it leaves).
+- In cycles: the programs of 5.7 take what they take with dual issue off, 409 and 2520. The loops of 6.1 take exactly what they took: 452 cases (15 loops in four orders from four corpora, with local data and with their data in the DRAM), none different. The regression: 11.4.
 
 ## 6. Performance model and results
 
@@ -272,6 +287,7 @@ So with data in DRAM at most half of the cycles are issue slots, even in the tun
 - The raw pair bit must not pick the next PC on its own (5.9): with the trace interrupt enabled the FP instruction was skipped. Found by reading, before any RTL.
 - An instruction right behind a CSR instruction must not be paired (5.9).
 - "Unaligned loops cost roughly 2 points" and the other model numbers stand: the model's timing rules match the RTL (6.1).
+- 5.7 asked whether a pair should be able to split, and the first answer was no: on the loops, with local data, it gains nothing. That is true and it missed the point. Issued as a unit, a pair can be slower than no pair, when the first instruction is a load. That was found while FLW;FP was being written, where it is the common case, and then in the base pairing (5.7, 5.10).
 
 ## 11. Verification done (base int;FP)
 
@@ -322,6 +338,23 @@ On a Linux machine: Verilator 5.055 devel (`549e2b16a`) built with Clang 23.1.4,
 - The model against the RTL (6.1), on the simulators built here: equal in all 360 comparisons.
 
 Not covered: synthesis; more than one pod; a whole tile with lines of other than 4 words (the icache alone was checked).
+
+### 11.4 The first instruction leaves by itself (5.10), 29 Nov 2026
+
+On the Mac, with the tools of 11.1. Nobody else has reviewed or run this, and it has not run in a four-state simulator.
+
+- **With dual issue off nothing changed**: in `make test REF=fe04697c` off prints what base prints, with the totals of 11.3, and the regression and the interrupt tests have the finish times of base (below).
+- **`make test REF=fe04697c`**: 300 random programs per mode, the directed cases and zeros against random initial values pass. Cycles with dual issue on, before and now: `plain` 27,296,097 and 27,275,843; `irq` 19,567,513 and 19,566,647; `nest` 7,327,323 and 7,321,700; `far` 27,194,663 and 27,179,596; `int` 26,601,121 both.
+- **10,000 random programs** (2,000 per mode): no difference between base, off and on. 4,321,311 pairs; in 1,617,620 of them the first instruction left ID by itself, and 25,351 times an interrupt was taken between the two.
+- **Zeros against random initial values** on the 1,500 programs of `make test`: no difference in 117,000 runs.
+- **Two more directed cases** (148): the program of 5.7 with its data in the DRAM and in DMEM. They also fail if dual issue on takes more cycles than off.
+- **Mutation check**: 57 bugs, 9 of them in the new logic. 56 are caught; the other one is the one of 11.1. Seven of the nine change what a program computes or make it hang. Two only make the first instruction wait for the second again, and the two new directed cases catch those by their cycles.
+- **`make regress`, 16x8 pod**: 143 tests on base, off and on, with the same verdicts. Off has the finish times of base in all 195 simulations. On has the times it had when the pair was issued as a unit, in all 195: none of these programs has the case of 5.7.
+- **Interrupt tests**: 33 of 33 on each, with the finish times they had.
+- **Simulation-only modules**: with dual issue off, `vanilla_stats.csv`, `vanilla_operation_trace.csv` and `vanilla.log` are byte-identical to base on five programs. With it on, the profiler counts the instructions it counts with it off (94 counters in `dot_product`; the same 326 instruction lines of the operation trace in `dual_issue_asm_test`). One thing had to change in them: when the first instruction has left, a stall belongs to the PC of the FP instruction.
+- The loops of 6.1 on this RTL: the cycles of 6.1 in all 240 cases with local data, and with the data in the DRAM the cycles of the RTL before in all 212.
+
+Not covered, beyond the list above: VCS (`xcheck.sv` watches the new flop, but has not run), a second review, synthesis.
 
 ## 12. Where things are
 
