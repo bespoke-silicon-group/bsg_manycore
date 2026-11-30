@@ -91,6 +91,7 @@ module vanilla_core_profiler
 
     , input id_signals_s id_r
     , input id_fp_signals_s id_fp
+    , input id_first_done_r
     , input exe_signals_s exe_r
     , input fp_exe_ctrl_signals_s fp_exe_ctrl_r
 
@@ -317,8 +318,8 @@ module vanilla_core_profiler
     end
     else begin
       if (~stall_all & ~stall_id) begin
-        // with dual issue, the FP instruction is the second of two in ID
-        fp_exe_pc_r <= id_r.dual ? (id_pc + 'd4) : id_pc;
+        // with dual issue, the FP instruction is the second of two in ID, unless the first one has left
+        fp_exe_pc_r <= (id_r.dual & ~id_first_done_r) ? (id_pc + 'd4) : id_pc;
       end  
     end
   end

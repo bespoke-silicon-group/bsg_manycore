@@ -228,7 +228,8 @@ module vanilla_core
   // debug pc
   // synopsys translate_off
   wire [data_width_p-1:0] if_pc = {{(data_width_p-pc_width_lp-2){1'b0}}, pc_r, 2'b00};
-  wire [data_width_p-1:0] id_pc = (id_r.pc_plus4 - 'd4);
+  // (of two instructions in ID, the first one; the second one after the first has left)
+  wire [data_width_p-1:0] id_pc = (id_r.pc_plus4 - 'd4) + {id_first_done_r, 2'b00};
   wire [data_width_p-1:0] exe_pc = (exe_r.pc_plus4 - 'd4);
   // synopsys translate_on
 
