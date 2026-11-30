@@ -4,9 +4,9 @@
 #   make                  build this tree's simulators: dual issue off (build/new/sim) and on (build/on/sim)
 #   make test             random, cases and xinit (no xinit with SIM=vcs)
 #   make random [N=300]   N random programs in each of five modes, under 5 to 17 timing conditions each
-#   make cases            146 directed cases
+#   make cases            148 directed cases
 #   make xinit            the same output from zeros and from random initial values (Verilator only)
-#   make mutants          do the checks catch 48 bugs put into the dual-issue logic? (Verilator only)
+#   make mutants          do the checks catch 57 bugs put into the dual-issue logic? (Verilator only)
 #   REF=<git revision>    also build that revision's RTL: it must print what this tree prints
 #   SIM=vcs               build with VCS instead of Verilator (four-state, with xcheck.sv)
 #   JOBS=<n>              simulations run at once (default 8)

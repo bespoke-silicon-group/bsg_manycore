@@ -10,7 +10,7 @@ module tile_tb_xcheck
   #(parameter pc_width_p = 22)
   (input clk_i, input reset_i
   ,input icache_v, input icache_w, input [pc_width_p-1:0] pc_n
-  ,input reset_down, input dual, input id_dual, input exe_dual
+  ,input reset_down, input dual, input id_dual, input exe_dual, input id_first_done
   ,input int_w, input float_w
   ,input [4:0] int_addr, input [4:0] float_addr
   ,input [31:0] int_data, input [32:0] float_data
@@ -19,7 +19,7 @@ module tile_tb_xcheck
   integer samples = 0, startup_unknown_pair = 0;
   always @(negedge clk_i) if (!reset_i) begin
     samples++;
-    assert (!$isunknown({icache_v, icache_w, int_w, float_w, req_v, id_dual, exe_dual})) else $fatal(1, "[XFAIL] control");
+    assert (!$isunknown({icache_v, icache_w, int_w, float_w, req_v, id_dual, exe_dual, id_first_done})) else $fatal(1, "[XFAIL] control");
     if (icache_v && !icache_w) begin
       assert (!$isunknown(pc_n)) else $fatal(1, "[XFAIL] fetch pc=%h", pc_n);
       if (reset_down && $isunknown(dual)) startup_unknown_pair++;
@@ -48,6 +48,11 @@ bind vanilla_core tile_tb_xcheck #(.pc_width_p(pc_width_lp)) tile_tb_xcheck_i
   ,.dual(dual), .id_dual(id_r.dual), .exe_dual(exe_r.dual)
 `else // a reference revision without dual issue
   ,.dual(1'b0), .id_dual(1'b0), .exe_dual(1'b0)
+`endif
+`ifdef TILE_TB_DUAL_FIRST
+  ,.id_first_done(id_first_done_r)
+`else // a revision in which the two instructions of a pair always leave ID together
+  ,.id_first_done(1'b0)
 `endif
   ,.int_w(int_rf_wen), .float_w(float_rf_wen)
   ,.int_addr(int_rf_waddr), .float_addr(float_rf_waddr)

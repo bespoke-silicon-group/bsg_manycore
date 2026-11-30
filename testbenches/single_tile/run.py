@@ -39,7 +39,7 @@ MAXC = 400000
 # the interrupt counters that the handlers keep: they depend on when interrupts arrive
 IRQ_EPAS = ('00001f0', '00001f1')
 CLEAN = '[INV] remote_req_counter=3 out_credits_used=0 aq=0 int_sb=00000000 float_sb=00000000'
-NDUAL = 24   # counters of dual_cov.sv
+NDUAL = 26   # counters of dual_cov.sv
 REQ = re.compile(r'^\[REQ\] c=-?\d+ (.*)$')
 WB = re.compile(r'^\[(F?)WB\] c=\d+ ([xf]\d+) <= (\S+)$')
 

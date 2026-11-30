@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed cases for the single-tile testbench.
 
-146 small programs. Each runs a stream of "integer instruction, then FP instruction"
+148 small programs. Each runs a stream of "integer instruction, then FP instruction"
 sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs rarely reach:
   irq-72 .. irq-199   a remote interrupt arrives in each of 128 consecutive cycles of the
                       stream; exactly one is taken and mret returns to the recorded mepc
@@ -12,6 +12,12 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
   dense-cold          empty icache with slow, bursty refills
   live-line           the host rewrites a line of code while the core runs; then it is executed
   freeze-N            the tile is frozen for 40 cycles from cycle N of the stream
+  first-dram, first-dmem
+                      the FP instruction of each pair waits for an FP load, and the integer
+                      instruction in front of it is a load that the next instruction needs
+                      (flw f8; lw x10; fadd.s f1,f1,f8; add x11,x11,x10), with the data in the
+                      DRAM or in DMEM. The lw must not wait for the fadd.s: with dual issue
+                      on, these two programs may not take more cycles than with it off
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
 exactly what this tree prints. With --on (this tree with dual issue on), pairs must have been
@@ -57,6 +63,15 @@ def program(kind, offset=0):
         p.label('back'); p.jal(0, 'dump')
         align()
         p.label('changed'); p.emit(rv.NOP); p.emit(rv.NOP); p.emit(rv.NOP); p.jal(0, 'back')
+    elif kind in ('first-dram', 'first-dmem'):
+        base = 3 if kind == 'first-dram' else 2
+        p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)      # several loads can be on their way
+        align()
+        for k in range(64):
+            p.emit(rv.I(rv.LOADFP, 2, 8, base, 4 * (k % 16)))        # flw f8
+            p.lw(10, 64 + 4 * (k % 16), base)                        # lw x10: pairs with the fadd.s
+            p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 8))                     # fadd.s f1, f1, f8
+            p.emit(rv.R(rv.OP, 0, 0, 11, 11, 10))                    # add x11, x11, x10
     else:
         if kind == 'irq':
             p.li(20, 0x10000); p.csr(1, 0, rv.CSR_MIE, 20); p.csr(6, 0, rv.CSR_MSTATUS, 8)
@@ -90,6 +105,8 @@ def specifications():
     yield 'live', 'live-line', ['+lat=3'], 0, []
     for t in [85, 90, 95, 100, 105, 110]:
         yield 'dense', 'freeze-%d' % t, ['+lat=4'], 0, [(t, 0, 0x8000, 1), (t + 40, 0, 0x8000, 0)]
+    yield 'first-dram', 'first-dram', ['+lat=30'], 0, []
+    yield 'first-dmem', 'first-dmem', ['+lat=4'], 0, []
 
 # f1 at the end: 1.0 plus one for every fadd.s of the stream
 EXPECTED_F1 = {'live': '40000000', 'trace': '41880000'}   # 2.0, 17.0; all others 65.0
@@ -102,7 +119,8 @@ def generate(root):
         os.makedirs(d, exist_ok=True)
         p, start = program(kind, offset)
         p.write_hex(d + '/prog.hex')
-        rv.write_words(d + '/dmem.hex', [0] * 1024)
+        # (x2 points to DMEM word 512; the FP loads of first-dmem add 1.0 each, as those from the DRAM do)
+        rv.write_words(d + '/dmem.hex', [0] * 512 + [0x3f800000 if kind == 'first-dmem' else 0] * 512)
         rv.write_words(d + '/dram.hex', [0x20000 if kind == 'trace' else 0x3f800000] * 128)
         if kind == 'live':
             at = p.labels['changed']
@@ -135,6 +153,9 @@ def one(job):
             if len(irq) != 1 or irq != ret or x['irq'].get('00001f1') != '00000001':
                 res.append((s, 'not one interrupt with a matching mret: mepc %s, mret to %s' % (irq, ret)))
         if x['host'] != dg['new']['host']: res.append((s, 'final state: ' + first_diff(dg['new']['host'], x['host'])))
+        # a pair must not be slower than its two instructions one after the other
+        if kind.startswith('first') and x['finish'] is not None and dg['new']['finish'] is not None and x['finish'] > dg['new']['finish']:
+            res.append((s, 'takes %d cycles, more than the %d of this tree with dual issue off' % (x['finish'], dg['new']['finish'])))
     if 'ref' in dg:
         a, b = printed(outs['new']), printed(outs['ref'])
         if a != b: res.append(('ref', 'does not print what this tree prints: ' + first_diff(a, b)))

@@ -3,9 +3,12 @@
 
 Each mutant breaks one piece of the dual-issue logic in a copy of this tree's v/ directory.
 run.py must then report findings when it compares the mutant (in the role of dual issue on)
-with this tree's simulator with dual issue off. A mutant that is not caught is a hole in the
-tests, or cannot change behaviour: pair_branch is the one of that kind (a branch as the first
-instruction of a pair is masked again when a line is written and when it is read).
+with this tree's simulator with dual issue off, or else cases.py must: two mutants only make
+the first instruction of a pair wait for the second again, which costs cycles and nothing
+else, and the first-dram and first-dmem cases count those. A mutant that is not caught is a
+hole in the tests, or cannot change behaviour: pair_branch is the one of that kind (a branch
+as the first instruction of a pair is masked again when a line is written and when it is
+read).
 
 usage: mutants.py [name ...]      (make mutants)
 One line per mutant. The exit status is 0 if all but pair_branch are caught.
@@ -20,8 +23,8 @@ M = {
  'no_trace':    (VC, "assign dual_en = ~mie_r.trace & ~id_r.decode.is_csr_op;", "assign dual_en = 1'b1;"),
  'npc':         (VC, "npc_n = exe_r.pc_plus4[2+:pc_width_lp] + exe_r.dual;", "npc_n = exe_r.pc_plus4[2+:pc_width_lp];"),
  'skip':        (IC, "pc_r[0+:icache_block_offset_width_lp] + 1'b1 + dual_o;", "pc_r[0+:icache_block_offset_width_lp] + 1'b1;"),
- 'bypass':      (VC, "assign stall_bypass = (id_fp.decode.is_fp_op & stall_bypass_fp_frs)", "assign stall_bypass = (id_r.decode.is_fp_op & stall_bypass_fp_frs)"),
- 'local_load':  (VC, "|(id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)", "|(id_r.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)"),
+ 'bypass':      (VC, "assign stall_bypass_fp = id_fp.decode.is_fp_op & stall_bypass_fp_frs;", "assign stall_bypass_fp = id_r.decode.is_fp_op & stall_bypass_fp_frs;"),
+ 'local_load':  (VC, "((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)", "((id_r.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)"),
  'local_load2': (VC, "|(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)", "|(id_fp.decode.read_frs2 & id_rs2_equal_exe_rd & exe_r.decode.write_frd)"),
  'sb_src':      (VC, ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)", ",.src_id_i({id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)"),
  'sb_dest':     (VC, ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_fp.instruction.rd)", ",.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})\n    ,.dest_id_i(id_r.instruction.rd)"),
@@ -46,7 +49,7 @@ M = {
  'rf_read':     (VC, "assign float_rf_read[0] = id_n.fp.decode.read_frs1 & rf_read_en;", "assign float_rf_read[0] = id_n.decode.read_frs1 & rf_read_en;"),
  'pc8':         (VC, "pc_n = dual ? pc_plus8 : pc_plus4;", "pc_n = pc_plus4;"),
  'id_dual':     (VC, "      dual: dual,\n      fp: if_fp,", "      dual: 1'b0,\n      fp: if_fp,"),
- 'exe_dual':    (VC, "      dual: id_r.dual,\n      rs1_val: rs1_val_to_exe,", "      dual: 1'b0,\n      rs1_val: rs1_val_to_exe,"),
+ 'exe_dual':    (VC, "      dual: id_r.dual & ~id_first_only,\n      rs1_val: rs1_val_to_exe,", "      dual: 1'b0,\n      rs1_val: rs1_val_to_exe,"),
  'fp_decode':   (VC, "      fp_decode: if_fp_decode,", "      fp_decode: fp_decode,"),
  'branch_mask': (IC, "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr & ~is_jal_instr;", "assign dual_o = dual_en_i & lower_sign_out & ~is_jal_instr;"),
  'jal_mask':    (IC, "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr & ~is_jal_instr;", "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr;"),
@@ -64,6 +67,17 @@ M = {
  'pair_fcvt':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FCVT_S_W, `RV32_FMV_W_X: begin"),
  'pair_fdiv':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FDIV_S, `RV32_FSQRT_S: begin"),
  'pair_fcmp':   (DP, "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S: begin", "`RV32_FMADD_S, `RV32_FMSUB_S, `RV32_FNMSUB_S, `RV32_FNMADD_S, `RV32_FEQ_S, `RV32_FLT_S, `RV32_FLE_S, `RV32_FMV_X_W: begin"),
+ # the first of two instructions leaves ID without the second
+ 'first_twice': (VC, "else if (id_r.decode.is_fp_op | id_first_done_r) begin", "else if (id_r.decode.is_fp_op) begin"),
+ 'first_dual':  (VC, "      dual: id_r.dual & ~id_first_only,\n", "      dual: id_r.dual,\n"),
+ 'first_pc':    (VC, "pc_plus4: id_r.pc_plus4 + {id_first_done_r, 2'b00},", "pc_plus4: id_r.pc_plus4,"),
+ 'first_stay':  (VC, "      else if (id_en) begin\n        id_first_done_r <= 1'b0;", "      else if (1'b0) begin\n        id_first_done_r <= 1'b0;"),
+ 'first_stall': (VC, "else if (id_first_only & ~stall_all & ~flush) begin", "else if (id_first_only & ~flush) begin"),
+ 'first_req':   (VC, "wire memory_op_issued = id_remote_req_op & id_issue_int;", "wire memory_op_issued = id_remote_req_op & id_issue;"),
+ 'first_fp':    (VC, "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int & stall_id_fp;", "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int;"),
+ # these two change speed only: the first instruction waits for the second again
+ 'first_never': (VC, "assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int & stall_id_fp;", "assign id_first_only = 1'b0;"),
+ 'first_mask':  (VC, "wire stall_id = (stall_id_int & ~id_first_done_r) | stall_id_fp;", "wire stall_id = stall_id_int | stall_id_fp;"),
 }
 MODES = [('plain', 40), ('irq', 40), ('far', 24), ('nest', 24)]
 
@@ -94,6 +108,16 @@ def test(name):
         if k != 0:
             what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:2]
             return 'caught in mode %s (%d of %d programs): %s' % (mode, k, n, ' / '.join(w[:150] for w in what))
+    # the directed cases
+    r = subprocess.run([sys.executable, HERE + '/cases.py', '--sim', BUILD + '/new/sim', '--on', d + '/sim'],
+                       capture_output=True, text=True, env=dict(os.environ, BUILD=d))
+    last = [l for l in r.stdout.splitlines() if ' cases: ' in l]
+    if r.returncode not in (0, 1) or not last:
+        return 'RUNNER FAILED in the cases: %s' % (r.stdout + r.stderr)[-300:].replace('\n', ' | ')
+    k = int(last[0].split(':')[1].split()[0])
+    if k != 0:
+        what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:1]
+        return 'caught by the cases (%d of %s): %s' % (k, last[0].split()[0], ' / '.join(w[:150] for w in what))
     return 'NOT CAUGHT'
 
 if __name__ == '__main__':

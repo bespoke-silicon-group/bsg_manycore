@@ -13,6 +13,8 @@ mkdir -p "$dir"
 sed -e "s|@BSG@|$BSG|g" -e "s|@V@|$V|g" -e "s|@HF@|$HF|g" "$here/files.f.in" > "$dir/files.f"
 # the dual-issue counters and checks only bind to a core that has dual issue
 dual=""; [ -f "$V/vanilla_bean/dual_issue_pair.sv" ] && dual="$here/dual_cov.sv +define+TILE_TB_DUAL_ISSUE"
+# and what came later is only watched where the RTL has it: the first of two instructions leaving ID by itself
+grep -q id_first_done_r "$V/vanilla_bean/vanilla_core.sv" && dual="$dual +define+TILE_TB_DUAL_FIRST"
 # Verilator looks for modules in +incdir+ directories as well, so they name this tree only.
 inc="+incdir+$BSG/bsg_misc +incdir+$BSG/bsg_cache +incdir+$BSG/bsg_noc +incdir+$BSG/bsg_tag +incdir+$BSG/bsg_fpu
      +incdir+$V +incdir+$V/vanilla_bean +incdir+$HF/source +incdir+$HF/source/RISCV"

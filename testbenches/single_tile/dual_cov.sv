@@ -1,7 +1,7 @@
 // Dual-issue event counters, bound into vanilla_core when the RTL has dual issue (build.sh).
 // Printed at the end with +cov as [DUALCOV]; the first counter is pairs issued.
-module tile_tb_dual_cov (input clk_i, input reset_i, input [23:0] ev);
-  localparam n = 24;
+module tile_tb_dual_cov (input clk_i, input reset_i, input [25:0] ev);
+  localparam n = 26;
   longint cnt [n];
   bit reset_seen = 0;
   always @(posedge clk_i) if (reset_i === 1'b1) reset_seen <= 1'b1;
@@ -14,7 +14,13 @@ module tile_tb_dual_cov (input clk_i, input reset_i, input [23:0] ev);
   end
 endmodule
 bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(reset_i), .ev({
-   1'b0                                                                   // 23
+`ifdef TILE_TB_DUAL_FIRST
+   (id_first_done_r & id_issue)                                           // 25 the second of two instructions leaves ID by itself
+  ,(id_first_done_r & interrupt_ready & ~stall_all)                       // 24 interrupt taken between the two instructions of a pair
+  ,(id_first_only & ~stall_all & ~flush)                                  // 23 the first of two instructions leaves ID by itself
+`else // RTL in which the two always leave together
+   3'b0
+`endif
   ,(id_r.dual & id_issue & id_r.fp.decode.read_frs3)                      // 22 pair with an FMA
   ,(id_r.dual & id_issue & id_r.decode.is_store_op)                       // 21 pair with a store
   ,(id_r.dual & id_issue & id_r.decode.is_load_op)                        // 20 pair with a load
@@ -37,5 +43,5 @@ bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(r
   ,(id_r.dual & stall_id & stall_bypass)                                  // 3 pair waits for an FP result
   ,(id_r.dual & stall_id & (stall_remote_req | stall_remote_credit))      // 2
   ,(id_r.dual & stall_id)                                                 // 1 pair stalled in ID
-  ,(id_r.dual & id_issue)                                                 // 0 pairs issued
+  ,(id_r.dual & id_issue)                                                 // 0 pairs issued (both instructions have left ID)
   }));

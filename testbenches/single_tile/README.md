@@ -31,7 +31,7 @@ Everything is written to `build/`.
   error, a failed assertion or a timeout, with no credit outstanding and both scoreboards
   empty, and the registers and memory that the program dumps at its end must be the same
   under every timing condition.
-- **`make cases`** (`cases.py`). 146 directed programs for situations that random programs
+- **`make cases`** (`cases.py`). 148 directed programs for situations that random programs
   rarely reach: a remote interrupt arriving in each of 128 consecutive cycles, the trace
   interrupt enabled by a CSR instruction that waits for a slow load, an icache that starts
   empty and refills slowly, a line of code rewritten by the host under the running core, a
@@ -70,22 +70,28 @@ off. The generator makes many integer and FP
 instructions that can be issued together, and others that look alike and must not be
 (`s_pair` to `s_trace_toggle` in `rv.py`).
 
-`dual_cov.sv` counts what happened to pairs (issued, stalled for each reason, flushed, in ID
-or EXE when an interrupt was taken, at each place in a line, and so on); the sums are the
-`dualcov` line. The first number is pairs issued, and the checks fail if it is 0, because
-then they have compared nothing.
+The two instructions of a pair go into ID together, and the first one leaves by itself when
+only the second has to wait. So a pair should never be slower than its two instructions one
+after the other. Two of the directed cases (`first-dram`, `first-dmem`) hold the core to
+that where it matters most, an integer load in front of an FP instruction that waits: with
+dual issue on they may not take more cycles than with it off.
 
-`make mutants` (`mutants.py`) tests the tests: it puts 48 bugs into the dual-issue logic, one
-at a time, and expects `run.py` to notice each. 47 are noticed; the last one cannot change
-behaviour.
+`dual_cov.sv` counts what happened to pairs (issued, stalled for each reason, flushed, in ID
+or EXE when an interrupt was taken, at each place in a line, the first instruction leaving
+by itself, and so on); the sums are the `dualcov` line. The first number is pairs issued,
+and the checks fail if it is 0, because then they have compared nothing.
+
+`make mutants` (`mutants.py`) tests the tests: it puts 57 bugs into the dual-issue logic, one
+at a time, and expects `run.py` to notice each, or else `cases.py`. 56 are noticed; the last
+one cannot change behaviour.
 
 The icache's pair marks have their own unit test in `../icache`.
 
 ## Reading the output
 
     mode plain pairs 6 seeds 1..300: 0 programs with findings
-    cycles: new 27371589  ref 27371589  on 27240703
-    dualcov: 256233 649680 18809 ...
+    cycles: new 27402896  ref 27402896  on 27275843
+    dualcov: 256282 650264 21283 ...
 
 `cycles` is the sum of the finish cycles over all runs, per simulator. A program with
 findings is listed with the timing condition and what differed, and its files stay in
