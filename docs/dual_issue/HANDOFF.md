@@ -2,7 +2,7 @@
 
 This file carries over a design conversation so that work can continue inside the `bsg_manycore` repository. Read it fully before proposing or writing anything. It is meant to live at `docs/dual_issue/HANDOFF.md`, with the model in `docs/dual_issue/model/`. Unprefixed line numbers such as `:1625` refer to `v/vanilla_bean/vanilla_core.sv` at commit `fe04697c` (28 Nov 2026), before any dual-issue change; re-check them if the tree has moved.
 
-Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID.
+Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID, and then FLW;FP (5.11, 6.2, 11.5).
 
 ## 1. Goal
 
@@ -14,6 +14,7 @@ Done
 - The code reading in section 4 was checked against the RTL at `fe04697c`: line references and latencies are right.
 - **Base int;FP pairing is in RTL** (5.2, 5.3, 5.9), off by default. It is turned on by building with `+define+BSG_VANILLA_DUAL_ISSUE=1`. Changed: `vanilla_core.sv`, `icache.sv`, `bsg_vanilla_pkg.sv`, `bsg_vanilla_defines.svh` (+202 -44 lines) and the new `dual_issue_pair.sv` (62 lines).
 - **The first instruction of a pair does not wait for the second** (5.7, 5.10): it leaves ID by itself when only the FP instruction has to wait. One flop, and 66 lines added and 17 removed in `vanilla_core.sv`. Tested as in 11.4; not reviewed yet.
+- **FLW;FP pairing is in RTL** (5.4, 5.11), as level 2 of the same switch (`+define+BSG_VANILLA_DUAL_ISSUE=2`); level 1 is the base pairing alone. It adds 178 lines and removes 33 in `vanilla_core.sv`, `dual_issue_pair.sv`, `icache.sv`, `regfile.sv`, `regfile_synth.sv`, `scoreboard.sv` and the defines. It is tested (11.5; again after the rebase onto the FP write-order fix of #804, 11.6, and after a second review, 11.7) and measured (6.2).
 - It is tested in simulation, on and off, and was reviewed independently (section 11). With it off, every regression and random run was cycle for cycle what it was before; the synthesized netlists have not been compared.
 - The model was checked against the RTL: same cycles per iteration on every loop tried (6.1).
 - Plan steps 1 and 2 were measured as far as this repository allows (8.1, 8.2).
@@ -22,7 +23,7 @@ Done
 
 Not done
 - **Nothing has been synthesized.** Costs are still counts from reading the code. The gate "no cycle-time loss" is open.
-- FLW;FP, bump and FSW;FP (5.4 to 5.6).
+- Bump and FSW;FP (5.5, 5.6).
 - The GCC tune (section 7). Measurements use loops reordered by the model's scheduler.
 - A machine configuration parameter for the feature (section 9).
 
@@ -120,6 +121,8 @@ Do this from the start; it fixes the fetch interface for every pairing and takes
 
 ### 5.4 FLW;FP
 
+Built: see 5.11 for what the RTL does. It differs from the first point below in that FDIV results stay on the port of the loads.
+
 - Second write port on the FP regfile: loads (FLW_WB, remote FLW response) on one port, FPU results (`fpu_float`, FDIV/FSQRT) on the other. This also means a forced remote FLW response no longer has to stall for an FPU result.
 - FP operand forwarding muxes (`:548-570`) go from 2:1 to 3:1 with three more compares.
 - Float scoreboard needs a second destination check (the FLW's rd and the FP op's rd).
@@ -153,6 +156,8 @@ For the base int;FP pairing, splitting is worth nothing on the corpus (`perf/spl
 
 **It does not take FLW;FP.** In the base pairing the first instruction can be a load too, and an FP instruction that waits for an FP load then holds it back. `flw f8; lw x10; fadd.s f1,f1,f8; add x11,x11,x10`, 64 times on one tile: 409 cycles with dual issue off, 472 with the pair issued as a unit. With the data in the DRAM (response latency 30) it is 2520 against 4696, because the two loads follow one another instead of being on their way together. So a pair could be slower than no pair. On the loops of 6.1 and in the repository's regression this never shows: there the first instruction of a pair is a pointer bump or a counter, and nothing waits for those. The split was built after all (5.10). It is small, and with it the first instruction of a pair leaves ID exactly when it would have left alone.
 
+**With FLW;FP it would have been the common case.** The FP instruction that fits behind an FLW is the one that uses the FLW before, and that one waits. FLW;FP was first written on pairs that leave as a unit, and measured (the numbers are from that RTL): `flw A; flw B; fadd ..A; fadd ..B` took 7 cycles for 5 with local data; unrolled loops with their data in the DRAM took 20 to 26% more cycles than at level 1, and three programs of the 16x8 regression finished 2 to 4% later, because their loads followed one another. A counter that stopped pairing FLWs after an FLW from the DRAM kept the DRAM case away and nothing else. With 5.10 none of this is left, and the counter is gone (6.2).
+
 ### 5.8 Verification approach proposed
 
 - Feature behind a parameter, off by default; with it off the design must be unchanged.
@@ -182,7 +187,24 @@ Where the RTL differs from 5.1, which has one `stall_id` for both instructions o
 - The two leave together whenever both can, and the FP instruction never leaves before the first one.
 - ID is not two slots that shift. After the first instruction has left, nothing new enters ID until the FP instruction leaves. With the pairings of 5.1 that loses nothing, as an FP instruction is never the first of a pair. And the PC still moves by one or two words as the mark says, so the stall logic stays out of the next-PC logic.
 - Cost: one flop, a mask and an OR more in `stall_id`, and a `+1` on the PC that goes to EXE with the FP instruction. Not synthesized. If the mask turns out to be on the critical path, it can go into the ID register instead (clear the first instruction's decode when it leaves).
+- **What this does not remove.** A load response from the network that is not forced is written in a cycle in which nothing else writes: an empty WB for an integer load, a cycle without an FPU result for an FLW. Pairs leave fewer such cycles, because the FP instruction no longer leaves an empty slot in the integer lane and its result can come a cycle earlier. So a program with loads from the network can take a cycle or two more with dual issue on, though no pair waits in ID longer than its instructions would have (6.2, 11.5). For FLWs, level 2 removes it (5.11).
 - In cycles: the programs of 5.7 take what they take with dual issue off, 409 and 2520. The loops of 6.1 take exactly what they took: 452 cases (15 loops in four orders from four corpora, with local data and with their data in the DRAM), none different. The regression: 11.4.
+
+### 5.11 As built (FLW;FP)
+
+Level 2 of the switch. An FLW and the FP instruction after it go into ID together like any other pair: the FLW goes down EXE, MEM and FLW_WB, the FP instruction down FP_EXE, FPU1 and FPU2. When they leave ID together, both reach the FP regfile in the same cycle, which is what most of the rest is about.
+
+- **The rule** (`dual_issue_pair.sv`, parameter `flw_p`). The FP instruction must not read what the FLW loads, in any of the operands it has, nor write it. Four 5-bit compares per pair of words, made when the line is written; `rs3` counts only for the four FMAs, as bits 31:27 of the other operations are part of the opcode.
+- **A second write port on the FP regfile, for the result of the FPU.** Loads (the FLW in FLW_WB, a response from the network) and FDIV results keep the first port, with the priority they had among themselves. So an FLW and the FP instruction issued with it write in the same cycle. Two more things follow. A response never waits for an FPU result: one that is not forced no longer waits for a cycle in which the FPU writes nothing, only for an FLW in FLW_WB, and a forced one is written beside the FPU's result. Waiting for the FPU costs cycles with loads from the DRAM at level 1 (6.2). An FDIV result does not wait for one either: it is written through the first port beside the FPU's result, and `fcsr`, which accrues flags by OR, takes the OR of the two sets of flags. It still waits for an FPU result for its own register, which is older and is written first, so that every register is written in the order of single issue. As with one port, nothing bounds its wait while the first port is busy in every cycle (FLWs from DMEM, forced responses); such traffic ends, as an instruction that needs the FDIV result stops the issue behind it. What stays: one scoreboard clear per cycle (FPU results clear nothing), so the scoreboard keeps its single clear port.
+- **A forced response that finds an FLW in FLW_WB** goes into FLW_WB itself and is written in the next cycle, while the FLW is written now; an FLW in MEM waits for that cycle (`stall_remote_flw_wb`). That is the write-order fix of #804 (section 9), onto which this branch is rebased. Where FPU2 shares the port (off and level 1), a forced response does the same behind an FPU result, and an instruction in FPU1 waits too. At level 2 only an FLW in MEM asks for that cycle's stall; an instruction in FPU1 waits only because the stall, as `stall_all`, holds it too. The FPU's result is written in the cycle in which it arrives. (Before the rebase the FLW in FLW_WB waited instead, and the pipeline and the FPU's result with it: the bug of section 9, at level 2.)
+- **Two writes to one register in a cycle**: the first port wins (`regfile_synth`), as the load did when there was one port. With nothing held at either port, the only way left is a load response written beside an older FPU result for the same register, and then the response is the younger value and has to stay: a pending load keeps younger FP writers of its register in ID. An FLW from DMEM and an FPU result reach the ports in the same cycle only if they left ID together, and the pair rule keeps them off one register. A counter watches for it (34 in `dual_cov.sv`); it has stayed at 0 (11.6). An assertion checks that the first port then has a load response, and `testbenches/regfile` checks that the first port wins. Before the rebase the other order happened three times in the 10,000 random programs of 11.5: an FLW held in FLW_WB while the FPU already showed the younger result, which it showed again after the stall.
+- **Forwarding**: what the second port writes is forwarded to the FP instruction in ID in front of what was read, by one more 2:1 mux per operand and three more compares. FSW needs nothing new: it already waits for each producer by pipeline stage, whatever port it writes through.
+- **Other uses of the second port**, in the cycles in which the FPU writes nothing, were measured and left out. In those cycles the first port almost never has anything waiting: a load response waited for it in 3,480 of 90.5 million cycles of random programs at level 2, and never in the loops of 6.2, whose data is either all in DMEM (no responses) or all in the DRAM (no FLWs from DMEM). Taking a load through the second port would need a second recoder, a mux on that port's write-data and forwarding path, a rule for two loads to one register, and a second scoreboard clear port.
+- **Scoreboard**: with an FLW pair in ID there are two FP destinations. The FLW's is checked on a fourth source port of the scoreboard, since a destination and a source wait for the same things there. The FLW must wait for its own destination and for nothing that the FP instruction waits for (5.10), so `scoreboard.sv` shows the dependency of each source port by itself, and the port is switched off once the FLW has left: the load that its register then waits for is its own.
+- **`regfile_synth`** has a parameter for the number of write ports. The hardened regfile has one, and level 2 with it stops at elaboration (`$fatal`): VCS stops there, Design Compiler reports the error and leaves the regfile unelaborated, so the design does not link, and Verilator stops unless it runs with `-Wno-fatal`, in which case a check at the start of simulation does (section 9).
+- **Nothing decides when FLWs are paired.** A paired FLW leaves ID when it would have left alone (5.10), so it does not matter where the data is, and the pair rule is all there is.
+- Assertions: the integer half of a pair may now write an FP register if it is a load and the FP half neither reads nor writes that register, and two writes to one FP register in a cycle must have a load response on the first port (both under `BSG_HIDE_FROM_SYNTHESIS`). The check that FLW_WB and FPU2 never both have a result for the port is for off and level 1.
+- Simulation: the tracer shows the result of the FPU first, where it always was, and a write of the first port in the same cycle behind it (it wins on one register); the trace parser reads both. The profiler's bubble classifier charges the wait of an FLW pair for the FLW's own destination to what that register waits for.
 
 ## 6. Performance model and results
 
@@ -235,15 +257,56 @@ Short non-unrolled loops gain about 1%. Loops that cannot hoist loads above stor
 | int;FP + FLW + bump + FSW | 20.1% / 24.0% |
 | any 2-wide, one memory op per cycle | 31.1% / 34.5% |
 
+### 6.2 FLW;FP on the RTL
+
+`loops.py` with a third machine (level 2) and a fourth order, the model's best order for int;FP and FLW;FP. The model here is the one in which the first instruction of a pair does not wait for the second (5.10).
+
+- **Model and RTL give the same cycles per iteration in every case**: 4 corpora x 15 loops x 4 orders x 3 machines, 720 comparisons, no difference.
+- Measured on the RTL, sum over the 15 loops with local data, each machine on its best order:
+
+| Corpus | Single issue | int;FP | with FLW;FP | Speedup, level 1 | Speedup, level 2 |
+|---|---|---|---|---|---|
+| stock GCC 13.2, retuned flags | 499 | 469 | 430 | 1.064 | 1.160 |
+| group's GCC 9.2, flags as in the repo today (no unrolling) | 160 | 160 | 159 | 1.000 | 1.006 |
+| group's GCC 9.2, `-funroll-loops` | 514 | 486 | 460 | 1.058 | 1.117 |
+| group's GCC 9.2, `-funroll-loops` and variable expansion | 497 | 458 | 411 | 1.085 | 1.209 |
+
+- Code as compiled, not reordered, local data (same corpora, cycles at level 0, 1, 2): 506, 490, 489; 160, 160, 160; 518, 512, 506; 501, 487, 475. In none of the 240 cases (a loop in one of the four orders) is level 2 slower than level 1, or level 1 slower than single issue.
+- **The same loops with their data in the DRAM** (`loops_dram.py`: the pointers moved to the DRAM, response latency 30). Cycles per iteration summed over the loops that can be moved, as compiled:
+
+| Corpus | Loops | Single issue | Level 1 | Level 2 |
+|---|---|---|---|---|
+| stock GCC 13.2, retuned flags | 13 | 1351 | 1350 | 1324 |
+| group's GCC 9.2, flags as in the repo today | 10 | 386 | 386 | 386 |
+| group's GCC 9.2, `-funroll-loops` | 15 | 1950 | 1948 | 1921 |
+| group's GCC 9.2, `-funroll-loops` and variable expansion | 15 | 1520 | 1519 | 1482 |
+
+  In all 212 cases (all four orders) level 2 takes at most the cycles of level 1, and fewer in 123. That is the second write port. With one port, a response from the DRAM waits for a cycle in which the FPU writes nothing, or, once it is forced and finds an FPU result at the port, for a cycle in FLW_WB; with two it is written beside that result. Level 1 takes one cycle per iteration more than single issue in 4 of the cases, for the same reason: the pair moves an FPU result into the cycle in which a response would have been written. (Measured again after the rebase onto #804. That changed only the last row of the table, from 1526 and 1523, and the cases in which level 1 is slower, from 7; level 2 is the same in every case.)
+- A stream of 64 FLWs and 64 FADDs on one tile, cycles for the whole program at level 1 and level 2:
+
+| Data | Order | Level 1 | Level 2 |
+|---|---|---|---|
+| local | `flw k+2; fadd ..k` (each FADD uses the load two pairs back) | 229 | 186 |
+| local | `flw k+1; fadd ..k` (the load one pair back) | 229 | 229 |
+| local | `flw k; flw k+1; fadd ..k; fadd ..k+1` | 257 | 257 |
+| DRAM | `flw k+2; fadd ..k` | 910 | 910 |
+| DRAM | `flw k+1; fadd ..k` | 1274 | 1274 |
+| DRAM | `flw k; flw k+1; fadd ..k; fadd ..k+1` | 1302 | 1302 |
+| two from DMEM, two from the DRAM in turn | `flw k+1; fadd ..k` | 762 | 762 |
+
+  A pair gains where its FP instruction has what it needs; where the FP instruction waits, the FLW goes ahead and the cycles are those of level 1.
+- **`make regress` on the 16x8 pod**, level 2 against level 1 (195 simulations, before the rebase onto #804): the same verdicts, 191 finish at the same time and 4 earlier, none later. Earlier: `kmean` by 1.1%, `dual_issue_asm_test` by 0.7%, `bsg_attr_noalias_remote_ex` by 0.10% and `bsg_attr_noalias_ex` by 0.05%; all but the second have their data in the DRAM.
+
 ## 7. Compiler and software side
 
 - GCC fork: `bespoke-silicon-group/riscv-gcc`, pinned by `riscv-gnu-toolchain` branch `bsg_custom_git_modules` (GCC 9.2.0). The current tune is `gcc/config/riscv/bsg_vanilla_2020.md`: one CPU unit (`bsg_vanilla_2020_alu`) reserved by every instruction, issue rate 1, remote load latency 32, FP local load 3, `fpu_float` 3.
 - Proposed new tune beside it: issue rate 2; split the unit into an integer unit and an FP unit so one of each is scheduled per cycle; instructions that cannot pair reserve both. Emitting the integer instruction first and keeping a pointer bump right behind a load of that pointer need scheduler hooks. **None of this has been prototyped.**
+- For FLW;FP (6.2): the FP instruction behind an FLW gains a cycle when what it reads is there, so it should use a load from two pairs back, not the one in front of it. If it has to wait, nothing is lost against level 1, as the FLW does not wait with it.
 - Flags (`software/mk/Makefile.builddefs:98` already has `-ffast-math`): `-fvariable-expansion-in-unroller --param max-variable-expansions-in-unroller=2` gives three accumulators and works with `#pragma GCC unroll`, which is what `bsg_unroll` expands to (`software/bsg_manycore_lib/bsg_manycore.h:242`); `-falign-loops=16` keeps pairs inside a line (unaligned loops cost roughly 2 points). Tested on stock GCC 13.2 only.
 
 ## 8. Plan
 
-Where it stands: the gate of step 1 is passed, as the owner says the data is local (section 9; 8.1 has measurements on this repository's kernels); step 2 is measured as far as this repository allows (8.2); step 3 is written and tested, and waits for synthesis; steps 4 and 5 are not started.
+Where it stands: the gate of step 1 is passed, as the owner says the data is local (section 9; 8.1 has measurements on this repository's kernels); step 2 is measured as far as this repository allows (8.2); step 3 is written, tested and reviewed, and waits for synthesis; step 4 is written and tested (5.11, 6.2, 11.5), not reviewed and not synthesized; step 5 is not started.
 
 1. **Gate: are the target kernels issue-bound?** No RTL. Run them on today's core with `vanilla_core_profiler` and split cycles into instructions issued versus stalls on DRAM loads. Proceed only if the kernels that matter use local data or can keep about 32 loads in flight.
 2. **Compiler and flags.** These help today's core too. Check with the pair counter in `model/` and confirm no regression on single issue.
@@ -273,11 +336,12 @@ So with data in DRAM at most half of the cycles are issue slots, even in the tun
 ## 9. Open questions for the owner
 
 - Answered (owner, 29 Nov 2026): assume the data of the target FP kernels is in the local scratchpad (DMEM). That passes the gate of step 1, and the local-data numbers of section 6 are the ones that apply.
-- Flop or hardened FP regfile? In this repository `regfile` is instantiated without `harden_p`, so it is `regfile_synth` (flops), and `syn/README.md` hardens only the icache and the DMEM. A second write port (FLW;FP) is then a change to `regfile_synth` only. Is that also true of the target flow?
+- Flop or hardened FP regfile? In this repository `regfile` is instantiated without `harden_p`, so it is `regfile_synth` (flops), and `syn/README.md` hardens only the icache and the DMEM. A second write port (FLW;FP) is then a change to `regfile_synth` only, and that is how level 2 is built. Is that also true of the target flow? With a hardened FP regfile level 2 needs a macro with two write ports.
 - Should IDIV, AMO, LR, FENCE, the barrier and the cache block operations be allowed as the integer half? They are left out now (`dual_issue_pair.sv`). The review (11.2) sees no conflict with the FP side in them, since their stalls would hold the whole pair, and would add them later, each with tests. MUL stays out: it uses the FPU.
 - The mark is in the `lower_sign` slot, as recommended: the icache stays 256x140. Three extra bits per line would save the branch/JAL mask on the read side. The review would keep the slot until synthesis says otherwise: other bits change the macro and do not remove the trace and CSR gating.
 - How should the feature be selected? Now it is a build define that sets the default of `vanilla_core`'s `dual_issue_p`. The repository's way for a machine option is a `BSG_MACHINE_*` variable and a parameter passed down from the testbench through the pod and tile modules (about 17 files). The review would keep the define while the feature is off by default, and add the machine parameter before a supported machine depends on it.
 - Answered (owner, 29 Nov 2026): the single-tile testbench goes into the repository. It is `testbenches/single_tile`; all of it but the comparison of dual issue on with off, the pair counters and the mutation check works without dual issue.
+- **Fixed on master by #804: a bug that this work ran into, in which dual issue plays no part.** An FP result could be written after a younger FLW from the network to the same register, which then kept the older value: `fadd.s f5,f2,f2; flw f5,16(x3)` with the FLW from the DRAM, while forced responses of older FLWs held the FADD's result at the write port. Now a result at the port is always written, and a forced response that finds the port taken waits a cycle in FLW_WB. Level 2 had the same case (5.11); this branch is rebased onto the fix (11.6).
 
 ## 10. Corrections made along the way
 
@@ -288,6 +352,9 @@ So with data in DRAM at most half of the cycles are issue slots, even in the tun
 - An instruction right behind a CSR instruction must not be paired (5.9).
 - "Unaligned loops cost roughly 2 points" and the other model numbers stand: the model's timing rules match the RTL (6.1).
 - 5.7 asked whether a pair should be able to split, and the first answer was no: on the loops, with local data, it gains nothing. That is true and it missed the point. Issued as a unit, a pair can be slower than no pair, when the first instruction is a load. That was found while FLW;FP was being written, where it is the common case, and then in the base pairing (5.7, 5.10).
+- FLW;FP was first written on pairs that leave ID as a unit, with a 6-bit counter that stopped pairing FLWs for 63 FLWs after one from the DRAM. It passed its tests, and it was the wrong fix: it hid one case of 5.7 and kept the cause. It was taken out when 5.10 came.
+- The second write port first took the FPU's result only in a cycle in which a load was written. A stream with loads from DMEM and from the DRAM in turn was then slower at level 2 than at level 1 (794 cycles for 762), because a response that is not forced waited for the FPU to be idle. Now the FPU's result always has the second port (5.11).
+- With 5.10 it was said that a pair is never slower than its two instructions one after the other. That holds for the wait in ID. A load response that waits for a cycle in which nothing else writes can still wait longer (5.10).
 
 ## 11. Verification done (base int;FP)
 
@@ -356,18 +423,72 @@ On the Mac, with the tools of 11.1. Nobody else has reviewed or run this, and it
 
 Not covered, beyond the list above: VCS (`xcheck.sv` watches the new flop, but has not run), a second review, synthesis.
 
+### 11.5 FLW;FP (level 2), 29 Nov 2026
+
+On the Mac, with the tools of 11.1. "Level 1" is the base pairing, "level 2" adds FLW;FP. Nobody else has reviewed or run this, and it has not run in a four-state simulator.
+
+- **Off and level 1 are what they were.** In the single-tile tests off prints what base prints in every run below. The 16x8 regression and the interrupt tests at level 0 and level 1: below. (The random programs have new snippets with FLWs, so their totals are not those of 11.4.)
+- **`make test REF=fe04697c`**: 300 random programs per mode on base, off, level 1 and level 2, the 292 directed cases, and zeros against random initial values (20 programs, 3,120 runs): no finding. Cycles in `plain`: 28,198,525 on base and off, 28,093,181 at level 1, 28,046,758 at level 2.
+- **10,000 random programs** (2,000 per mode): no difference between base, off, level 1 and level 2. Pairs: 3,443,938 at level 1 and 5,878,375 at level 2, 2,435,127 of them with an FLW. The first instruction left ID by itself 1,433,886 times at level 1 and 2,251,164 times at level 2 (an FLW 806,318 times), and an interrupt was taken between the two 23,382 and 38,614 times. At level 2 a load and a result of the FPU were written in the same cycle 1,274,818 times, 2,184 of them with a forced response, and to one register 3 times (5.11); an FDIV result waited for the FPU in 41,247 cycles.
+- **Zeros against random initial values** on the 1,500 programs of `make test`: no difference in 175,500 runs on off, level 1 and level 2.
+- **Directed cases**: 140 of the 292 have a stream of FLW pairs: the interrupt in each of 64 cycles, the cold icache, the trace interrupt, the freezes and the stress cases of 11.2, with the data in DMEM and in the DRAM; at level 2 nearly all their FLWs must have been the first of a pair. Three more fail if dual issue on takes more cycles than off: the cases of 11.4 with an FLW in front (`flw f8; flw f9; fadd.s f1,f1,f8; fadd.s f4,f4,f9`), and a stream of FLW pairs with loads from DMEM and from the DRAM in turn. One has an FDIV whose result is ready while the FPU has a result in every cycle: it must wait, and its flag must not be lost.
+- **Mutation check**: 75 bugs, 18 of them in the logic of level 2. 74 are caught. Four only make something wait where it need not (the first instruction for the second, the second one for the load of the FLW in front, a load response for the FPU), and the directed cases catch those by their cycles. The one that is not caught is the one of 11.1.
+- **icache alone**: lines of 2, 4, 8 and 16 words at levels 1 and 2; 17 of 17 bugs put into the icache and the pair rule are noticed.
+- **`make regress`, 16x8 pod**: 143 tests at level 0, 1 and 2, with the same verdicts as base (142 pass; `pc_profiler` fails on base as well). Level 0 has the finish times of base in all 195 simulations. Level 1 against level 0: 8 earlier and none later, as before. Level 2 against level 1: 6.2.
+- **Interrupt tests**: 33 of 33 at each level. Level 0 has the finish times of base, and levels 1 and 2 those of level 0 but for `remote_float_test`, which is one cycle earlier. `trace_dual_issue_test` has a second traced block with FLW pairs now and finishes at 706000 at every level.
+- **Simulation-only modules and `dual_issue_asm_test`**: with dual issue off, `vanilla_stats.csv`, `vanilla_operation_trace.csv` and `vanilla.log` are byte-identical to base on five programs, and at levels 1 and 2 the profiler counts the instructions of level 0. `dual_issue_asm_test` has seven more cases for level 2 (an FLW pair at each place in a line, an FP instruction that reads or writes what the FLW loads, pairs back to back, both results read at once, FLWs from the DRAM, an FDIV and a remote load on their way to the FLW's register, a branch in front and a jump into the pair). On the 4x2 pod it finishes at 1,607,000 on base and off, 1,579,000 at level 1 and 1,567,000 at level 2, where the tracer shows 11 cycles with two FP writes.
+- **Is a higher level ever slower?** Random programs under the four timing conditions without a random element, so that a difference in cycles is the core's. With FP code (3,000 programs, 12,000 runs): level 1 is never slower than off and level 2 never slower than level 1. With integer code (2,000 programs, 8,000 runs), where a pair exists only where a jump lands behind an integer instruction: level 1 is slower than off in 35 runs (20 programs), by one or two cycles, and faster in 2,702. Those are load responses that wait for an empty WB (5.10).
+- The model against the RTL, and the measurements with DRAM data: 6.2.
+
+Not covered, beyond the list in 11.3: a second review, VCS (`xcheck.sv` watches the second write port, but has not run), the hardened regfile (level 2 does not build with it), synthesis.
+
+### 11.6 Rebased onto the FP write-order fix (#804), 5 Dec 2026
+
+The four commits of level 2 were replayed onto #803 after its rebase onto master `795245e9`, which has the fix of section 9 (#804). There was one conflict, in the FP write-back, and it was resolved on #804's code (5.11). Run on Linux: the single tile in Verilator 5.055 (clang 23) and in VCS Y-2026.03-SP2 (four-state, with `xcheck.sv`); the 4x2 pod in VCS.
+
+- **Off and level 1 are what they are on master and on #803.** In the directed cases and 5,000 random programs (1,000 per mode), off prints what master (`795245e9`) prints, and level 1 what #803 (`3fabafe9`) prints at level 1: every trace line, with its cycle. Against off, levels 1 and 2 must leave the same final state, send the same requests and give every register the same sequence of values (consecutive equal values count once, so this checks values, not every write).
+- **Level 2**, before the FDIV change below, printed in the same runs what the branch before the rebase prints with the port of the fix that review package 136 carried (`repro/waw/fix-on-flw-head.patch`) and #804's two integer-side commits. Without those two commits 403 of the 4,000 programs with FP code differ in timing.
+- No finding in those runs at any level. Zeros against random initial values (20 programs, 2,340 runs): no difference. Two writes to one FP register in one cycle (counter 34): none.
+- **VCS, four-state**: the 317 directed cases and 1,000 random programs (200 per mode): no finding, and the same cycles as Verilator.
+- **A new directed case**, `forced-flwbusy` at 24 response latencies: forced responses come back while FLWs from DMEM keep the first write port busy, so an FLW in MEM has to wait while a forced response goes into FLW_WB. The mutation check did not catch the mutant that lets that FLW go on (`w2_stall`); 19 of the 24 catch it now.
+- **Mutation check**: 76 of 77 caught. The one that is not is `pair_branch`, as before (11.1). `w2_never` and `w2_stall` were moved to the new write-back; `w2_fdiv` drops the OR of the flags, `w2_fdiv_wait` makes FDIV wait for any FPU result again, and `w2_fdiv_same` lets it be written beside an FPU result for its own register. Four of the 76 only cost cycles and are caught by the cycle checks of the directed cases (`w2_resp_wait`, which looked like one, is caught by the assertion on two writes to one register, and is not only slower: a forced response finds the port taken); `w2_fdiv_same` is caught because a value that nobody reads goes missing from the sequence of values of a register, not by a wrong final value.
+- **FDIV beside an FPU result** (5.11), added after the rebase: on the random programs with response timing that has no random element (11,000 runs), level 2 takes fewer cycles than without it in 1,232 runs and one more in 6. In those six the FDIV, written a cycle earlier, lets an FLW that waited for it take the first port in the cycle in which a load response would have been written. Across the random programs an FDIV result waited in 6,453 cycles before and in 1,639 now; what is left is a wait for the first port or for an FPU result to the same register. Without that last condition a register can be written with another sequence of values than with single issue (the FPU's value, which nobody can read, is not written at all), and `run.py` found that in about 6 % of the FP programs. The loops of 6.2 have no FDIV. The directed case `fdiv-flags` (an FMUL that overflows and an FDIV by zero, back to back) requires at level 2 that the two results are written in one cycle with their different flags (counter 38), and `fflags` must then read 0x0d, and 0 once cleared.
+- **Added after review**: an assertion that two writes to one FP register in a cycle have a load response on the first port, which never fired in the runs above (rerun with it), and a unit test of the two-port register file (`testbenches/regfile`: all 4,096 combinations of the two write enables and addresses, with x0 tied to zero and not, read back on three ports), which passes in Verilator and VCS and fails when the second port is made to win. 317 directed cases in all.
+- **Write order on one tile** (`repro/waw/net` of review package 136: 8 kinds of program, 18,432 runs each): no wrong value at level 0, 1 or 2. The branch before the rebase: 114 (`flwbusy`) and 104 (`pairs`) at level 2, as reported then; master none.
+- **`flw_write_order_asm_test`** has two more cases, for level 2: in case 3 FLWs from DMEM keep the responses' port busy, in case 4 FLW;FP pairs do, and the older result is the FP instruction of one. On the 4x2 pod it passes at levels 0, 1 and 2 (finish 23,184,000, 23,137,000 and 21,835,000). The branch before the rebase fails it at level 2 in case 3, and in case 4 when case 3 is left out.
+- **4x2 pod, VCS**: `dual_issue_asm_test` finishes at 1,607,000 off, 1,578,000 at level 1 (1,579,000 before #804) and 1,567,000 at level 2. The 33 interrupt tests pass at each level. Levels 1 and 2 finish when off does but for `remote_float_test`, one cycle earlier, and level 1 when #803 does in the 32 tests whose program is the same (`trace_dual_issue_test` has the second traced block here: 706,000 at every level).
+- **icache alone**: passes in Verilator and in VCS.
+- **Loops and streams (6.2)**: with local data no change at any level. With the data in the DRAM level 2 is the same in all 212 cases; off and level 1 change as #804 changed them. The streams take the same cycles.
+
+Not run again: the 16x8 `make regress`. Not run at all: synthesis of level 2 (the paths to look at are the forwarding from FPU2 to ID and the regfile's write data, not only the core's worst path), the hardened regfile.
+
+### 11.7 After a second review, 5 Dec 2026
+
+A second review (the code-review tool) found no bug in the core's RTL, and fifteen things around it, all done since:
+
+- **Profiler.** The bubble classifier did not see an FLW pair wait for the FLW's own destination and left those cycles unknown; it now charges them to what that register waits for. Its scoreboard tracker recorded a load that left ID ahead of its partner too late; that was #803's, and is fixed there (11.4). The review's directed programs are now classified alike at levels 0, 1 and 2, and over 200 random programs the unknown bubbles are 1,111, 1,116 and 1,137 (the review found five times as many at level 2). `simv-profile` and `simv-pc-histogram` build and run at level 2.
+- **Trace.** The FP column shows the FPU's write first and a write of the first port in the same cycle after it; `trace_parser.py` reads both.
+- **Hardened regfile at level 2** (5.11): port 0 is connected by name, and an elaboration-time `$fatal` stops VCS, leaves the regfile unelaborated in Design Compiler (so the design does not link), and stops Verilator unless it runs with `-Wno-fatal`, where the check at the start of simulation does.
+- **RTL tidying, with no change in behaviour.** The FPU's write port is three continuous assignments with one localparam for "the FPU has a port of its own"; the scoreboard's fourth source port is used by index and tied to 0 below level 2; the OR of the flags is masked by its valid; the new assertions are under `BSG_HIDE_FROM_SYNTHESIS`; the FDIV comment says that waiting for an FPU result to its own register keeps the order of values, not the final value. Off prints what master prints, level 1 what #803 prints and level 2 what it printed before, every trace line with its cycle, in all directed cases and in 4,000 random programs with FP code.
+- **Tests.** `forced-flwbusy` at latencies 1 to 19, and each run must force responses and hold an FLW in MEM (above 19 nothing was forced or held). `flw-together`: 64 FLW pairs, at least 60 must leave ID together. `run.py` requires FLW pairs issued together at level 2, and `cases.py` asks for pairs only from the levels at which the chosen cases pair. Test 4 of `flw_write_order_asm_test` aligns its pairs (`.balign 8`); the branch before the rebase still fails it at level 2 in case 3, and in case 4 when case 3 is left out. The regfile test has a `.gitignore` and the icache test's error check. 313 directed cases.
+- **Random programs.** The FLW snippets come beside the other snippets instead of in place of some, so the integer;FP pairs are as frequent as without them (level 1, 200 programs of `plain`: 169,498 pairs issued, 165,619 with the generator of #803). A few rare level-1 events stay less frequent (a forced integer response with a pair in EXE: 42 against 179). `fp_free`, `fp_reads` and `s_flw_near` use `fp_side` and `fp_use`, so FMIN and FMAX are now the FP half of FLW pairs (836 times in 300 programs). The longer programs showed one thing the comparison of requests did not allow for: with remote interrupts at fixed cycles the handler runs at another place when the core is faster, and the icache refills its lines in another order (3 of 1,000 programs of `irq`); in those variants the instruction fetches are now left out of the comparison, and loads and stores must still agree.
+- **Mutation check**: 82 mutants, 81 caught; the one that is not is `pair_branch`, as before (11.1). `flw_never` and `flw_split` (FLW pairs never formed, or never leaving ID together) are caught by the new coverage checks; `p1_resp_fpu`, `p1_fpu1_wait` and `p1_fpu_port` break the port that the FPU shares with the loads (#804) and are built at level 1. Six only cost cycles: `first_never`, `first_mask`, `first_flw_own`, `w2_fdiv_wait`, `flw_never` and `flw_split`.
+- **Results**: the 313 directed cases and 5,000 random programs (1,000 per mode) at levels 0, 1 and 2: no finding; zeros against random initial values: no difference; VCS, four-state: the 313 directed cases and 1,000 random programs (200 per mode), no finding, with the cycles of Verilator. 4x2 pod, VCS: `flw_write_order_asm_test` passes at levels 0, 1 and 2 (23,256,000, 23,209,000 and 21,905,000 with the aligned pairs), `dual_issue_asm_test` finishes at 1,607,000, 1,578,000 and 1,567,000, and the 33 interrupt tests pass at each level with the finish times they had. The icache and regfile unit tests pass in Verilator and VCS.
+
+Not run again: the 16x8 `make regress`. Not run at all: synthesis of level 2.
+
 ## 12. Where things are
 
 In the repository (branch `dual-issue`):
-- RTL: `v/vanilla_bean/{dual_issue_pair,icache,vanilla_core,bsg_vanilla_pkg}.sv`, `bsg_vanilla_defines.svh`.
+- RTL: `v/vanilla_bean/{dual_issue_pair,icache,vanilla_core,bsg_vanilla_pkg}.sv`, `bsg_vanilla_defines.svh`; for level 2 also `regfile.sv`, `regfile_synth.sv` and `scoreboard.sv`.
 - Simulation: `testbenches/common/v/vanilla_core_{profiler,trace,pc_histogram}.sv`, `vanilla_exe_bubble_classifier.sv`.
-- Tests on a pod: `software/spmd/dual_issue_asm_test`, `software/spmd/interrupt_tests/trace_dual_issue_test.S`.
+- Tests on a pod: `software/spmd/dual_issue_asm_test`, `software/spmd/interrupt_tests/trace_dual_issue_test.S`, and cases 3 and 4 of `software/spmd/flw_write_order_asm_test` for level 2.
 - Single-tile testbench: `testbenches/single_tile` (see its `README.md`): the testbench, the program generator, the random, directed and initial-value checks, the comparison of dual issue on with off, the pair counters and the mutation check.
-- icache unit test: `testbenches/icache`.
-- Build a machine with dual issue on: `make VERILATOR="verilator +define+BSG_VANILLA_DUAL_ISSUE=1" ...` in `machines/` (`VCS="vcs +define+..."` for VCS).
+- icache unit test: `testbenches/icache`. The FP regfile's two write ports alone: `testbenches/regfile`.
+- Build a machine with dual issue on: `make VERILATOR="verilator +define+BSG_VANILLA_DUAL_ISSUE=1" ...` in `machines/` (`VCS="vcs +define+..."` for VCS); `=2` for FLW;FP as well.
 
 Kept outside the repository, with review package 00000134 and the ones after it:
-- `perf/`: `loops.py` (model versus RTL, on the single-tile testbench), `model_corpus.py`, `split_study.py`, `corpus/` (kernels built with the group's GCC 9.2).
+- `perf/`: `loops.py` (model versus RTL, on the single-tile testbench), `loops_dram.py` (the same loops with their data in the DRAM), `model_corpus.py`, `split_study.py`, `corpus/` (kernels built with the group's GCC 9.2).
 - `pod/`: scripts that build the 4x2 pod three ways and run 16 prebuilt program images.
 - `synth/`: a synthesis request for one core, three ways (before the change, dual issue off, on), with all source files in it.
 - The reviewer's report and its evidence.
