@@ -66,10 +66,15 @@ class VanillaTraceParser:
       trace["fp_pc"] = match.group(1)
       trace["fp_instr"] = match.group(2)
 
-    match = re.search(r"f([0-9]{2})=([0-9a-f]{8})", columns[2])
-    if match:
-      trace["fp_rd"] = int(match.group(1))
-      trace["fp_rd_val"] = match.group(2)
+    # (with dual issue at level 2 a second write can follow, of a load or an FDIV result
+    # written in the same cycle; it does not belong to the instruction in this column)
+    matches = re.findall(r"f([0-9]{2})=([0-9a-f]{8})", columns[2])
+    if matches:
+      trace["fp_rd"] = int(matches[0][0])
+      trace["fp_rd_val"] = matches[0][1]
+    if len(matches) > 1:
+      trace["fp_rd2"] = int(matches[1][0])
+      trace["fp_rd2_val"] = matches[1][1]
 
     # fourth column
     # branch_target, local load/store

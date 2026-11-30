@@ -171,6 +171,9 @@ module vanilla_exe_bubble_classifier
   wire id_r_read_rs1 = id_r.decode.read_rs1 & ~id_first_done_r;
   wire id_r_read_rs2 = id_r.decode.read_rs2 & ~id_first_done_r;
   wire id_r_write_rd = id_r.decode.write_rd & ~id_first_done_r;
+  // An FLW that is the first of two (dual issue level 2) waits for its own FP destination; the
+  // FP instruction behind it is id_fp. (A lone FLW is id_fp as well.)
+  wire id_r_write_frd = id_r.dual & id_r.decode.write_frd & ~id_first_done_r;
 
   wire stall_depend_group_load = stall_depend_long_op
        & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_group_load) |
@@ -178,7 +181,8 @@ module vanilla_exe_bubble_classifier
           (id_r_write_rd & int_sb[id_r.instruction.rd].remote_group_load) |
           (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_group_load) |
           (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_group_load) |
-          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_group_load));
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_group_load) |
+          (id_r_write_frd & float_sb[id_r.instruction.rd].remote_group_load));
 
   wire stall_depend_global_load = stall_depend_long_op
        & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_global_load) |
@@ -186,7 +190,8 @@ module vanilla_exe_bubble_classifier
           (id_r_write_rd & int_sb[id_r.instruction.rd].remote_global_load) |
           (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_global_load) |
           (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_global_load) |
-          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_global_load));
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_global_load) |
+          (id_r_write_frd & float_sb[id_r.instruction.rd].remote_global_load));
 
   wire stall_depend_dram_load = stall_depend_long_op
        & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_load) |
@@ -194,7 +199,8 @@ module vanilla_exe_bubble_classifier
           (id_r_write_rd & int_sb[id_r.instruction.rd].remote_dram_load) |
           (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_dram_load) |
           (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_dram_load) |
-          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_load));
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_load) |
+          (id_r_write_frd & float_sb[id_r.instruction.rd].remote_dram_load));
 
   wire stall_depend_dram_seq_load = stall_depend_long_op
        & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_seq_load) |
@@ -202,7 +208,8 @@ module vanilla_exe_bubble_classifier
           (id_r_write_rd & int_sb[id_r.instruction.rd].remote_dram_seq_load) |
           (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_dram_seq_load) |
           (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_dram_seq_load) |
-          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_seq_load));
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_seq_load) |
+          (id_r_write_frd & float_sb[id_r.instruction.rd].remote_dram_seq_load));
 
   wire stall_depend_dram_amo = stall_depend_long_op
        & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_amo) |
@@ -217,7 +224,8 @@ module vanilla_exe_bubble_classifier
   wire stall_depend_fdiv = stall_depend_long_op
        & ((id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].fdiv_fsqrt) |
           (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].fdiv_fsqrt) |
-          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].fdiv_fsqrt));
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].fdiv_fsqrt) |
+          (id_r_write_frd & float_sb[id_r.instruction.rd].fdiv_fsqrt));
 
   always_ff @ (posedge clk_i) begin
     if (reset_i) begin

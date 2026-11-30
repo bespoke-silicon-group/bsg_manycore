@@ -46,6 +46,10 @@ module vanilla_core_trace
     , input float_rf_wen
     , input [reg_addr_width_lp-1:0] float_rf_waddr
     , input [fpu_recoded_data_width_gp-1:0] float_rf_wdata
+    // second write port (dual issue with FLW)
+    , input float_rf_w2en
+    , input [reg_addr_width_lp-1:0] float_rf_w2addr
+    , input [fpu_recoded_data_width_gp-1:0] float_rf_w2data
 
     , input [x_cord_width_p-1:0] global_x_i
     , input [y_cord_width_p-1:0] global_y_i
@@ -203,6 +207,15 @@ module vanilla_core_trace
     ,.out(float_rf_wdata_unrecoded)
   );
 
+  logic [data_width_p-1:0] float_rf_w2data_unrecoded;
+  recFNToFN #(
+    .expWidth(fpu_recoded_exp_width_gp)
+    ,.sigWidth(fpu_recoded_sig_width_gp)
+  ) fn1 (
+    .in(float_rf_w2data)
+    ,.out(float_rf_w2data_unrecoded)
+  );
+
   // TRACER LOGIC
   integer fd;
   string stamp;
@@ -244,7 +257,7 @@ module vanilla_core_trace
             : $sformatf("%08x %08x", wb_debug.pc, wb_debug.instr);
 
           // FP PC INSTR
-          fp_pc_instr = ((wb_debug.pc == 32'hfffffffc) | ~float_rf_wen)
+          fp_pc_instr = ((wb_debug.pc == 32'hfffffffc) | ~(float_rf_wen | float_rf_w2en))
             ? "FP_BUBBLE        "
             : $sformatf("%08x %08x", wb_fp_debug.pc, wb_fp_debug.instr);
 
@@ -265,9 +278,16 @@ module vanilla_core_trace
             : {(3+1+8){" "}};
 
           // FP RF WRITE
-          float_rf_write = float_rf_wen
-            ? $sformatf("f%02d=%08x", float_rf_waddr, float_rf_wdata_unrecoded)
-            : {(3+1+8){" "}};
+          // (with two write ports, the second one has the result of the FPU, which belongs to
+          // the instruction in this column, and comes first; a write of the first port in the
+          // same cycle, a load or an FDIV result, follows, and wins on one register)
+          float_rf_write = float_rf_w2en
+            ? $sformatf("f%02d=%08x", float_rf_w2addr, float_rf_w2data_unrecoded)
+            : float_rf_wen
+              ? $sformatf("f%02d=%08x", float_rf_waddr, float_rf_wdata_unrecoded)
+              : {(3+1+8){" "}};
+          if (float_rf_wen & float_rf_w2en)
+            float_rf_write = {float_rf_write, $sformatf(" f%02d=%08x", float_rf_waddr, float_rf_wdata_unrecoded)};
 
           // BTARGET
           btarget = wb_debug.branch_or_jump
