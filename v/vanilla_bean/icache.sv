@@ -22,12 +22,17 @@
  *  Network writes are for initialization only: one to a block that a refill
  *  already placed in another way would leave the block in two ways.
  *
- *  Replacement is least recently filled (round robin per set). Each RAM row
- *  keeps a log2(ways)-bit fill count; the victim is the sum of the set's
- *  counts mod ways, and a refill increments the count of the way it fills, so
- *  the next refill of the set takes the next way. The core does not read the
- *  icache between a miss and the end of its refill, so when the refill writes
- *  the block the RAM outputs still hold the missing set's counts.
+ *  Replacement is pseudo-random and keeps no state in the RAMs: the victim is
+ *  the low log2(ways) bits of a 7-bit maximal-length LFSR that advances once
+ *  per refill. Its period, 127, is prime. If a loop makes d refills per pass
+ *  (d not a multiple of 127), a set that misses once per pass sees all 127
+ *  LFSR states in turn and so picks every way; blocks that fit in a set cannot
+ *  lock into evicting each other. A counter, XORed with PC bits or not, can:
+ *  when the pass length (in refills for a per-refill counter, in cycles for a
+ *  free-running one) is a multiple of the ways, the set gets the same victim
+ *  every pass. Advancing per refill, not per cycle, keeps the
+ *  choice independent of memory latency: the same fetch stream gives the same
+ *  misses.
  */
 
 `include "bsg_vanilla_defines.svh"
@@ -82,10 +87,6 @@ module icache
 
   localparam icache_format_width_lp = `icache_format_width(icache_stored_tag_width_lp, icache_block_size_in_words_p);
 
-  // replacement state stored beside each block; none for one way
-  localparam fill_cnt_width_lp = (icache_ways_p > 1) ? lg_icache_ways_lp : 0;
-  localparam ram_width_lp = icache_format_width_lp + fill_cnt_width_lp;
-
   // declare icache entry struct.
   //
   `declare_icache_format_s(icache_stored_tag_width_lp, icache_block_size_in_words_p);
@@ -104,15 +105,11 @@ module icache
   logic [icache_ways_p-1:0] write_way_v_li;
   icache_format_s icache_data_li;
   icache_format_s [icache_ways_p-1:0] icache_data_lo;
-  logic [lg_icache_ways_lp-1:0] fill_cnt_li;
-  logic [icache_ways_p-1:0][lg_icache_ways_lp-1:0] fill_cnt_lo;
   logic [icache_addr_width_lp-1:0] icache_addr_li;
 
   for (genvar i = 0; i < icache_ways_p; i++) begin: way
-    logic [ram_width_lp-1:0] ram_data_li, ram_data_lo;
-
     bsg_mem_1rw_sync #(
-      .width_p(ram_width_lp)
+      .width_p(icache_format_width_lp)
       ,.els_p(icache_sets_lp)
       ,.latch_last_read_p(1)
     ) imem (
@@ -121,19 +118,9 @@ module icache
       ,.v_i(w_i ? write_way_v_li[i] : read_v_li)
       ,.w_i(w_i)
       ,.addr_i(icache_addr_li)
-      ,.data_i(ram_data_li)
-      ,.data_o(ram_data_lo)
+      ,.data_i(icache_data_li)
+      ,.data_o(icache_data_lo[i])
     );
-
-    if (icache_ways_p == 1) begin: dm
-      assign ram_data_li = icache_data_li;
-      assign icache_data_lo[i] = ram_data_lo;
-      assign fill_cnt_lo[i] = '0;
-    end
-    else begin: sa
-      assign ram_data_li = {fill_cnt_li, icache_data_li};
-      assign {fill_cnt_lo[i], icache_data_lo[i]} = ram_data_lo;
-    end
   end
 
   assign icache_addr_li = w_i
@@ -308,24 +295,31 @@ module icache
 
   // Replacement
   //
-  // A refill writes the victim way and advances that way's fill count, so the
-  // set's next victim is the following way. A network write goes to the way
-  // named by the low stored-tag bits and clears its count.
-  logic [lg_icache_ways_lp-1:0] victim_way;
-  always_comb begin
-    victim_way = '0;
-    for (integer i = 0; i < icache_ways_p; i++) begin
-      victim_way = victim_way + fill_cnt_lo[i];
-    end
+  // A refill writes the way the LFSR names and advances the LFSR. A network
+  // write goes to the way named by the low stored-tag bits.
+  localparam lfsr_width_lp = 7;
+  logic [lg_icache_ways_lp-1:0] write_way;
+
+  if (icache_ways_p == 1) begin: dm_way
+    assign write_way = '0;
   end
+  else begin: sa_way
+    logic [lfsr_width_lp-1:0] lfsr_lo;
+    bsg_lfsr #(
+      .width_p(lfsr_width_lp)
+      ,.init_val_p(1)
+      ,.xor_mask_p(7'h60) // x^7 + x^6 + 1
+    ) victim_lfsr (
+      .clk(clk_i)
+      ,.reset_i(reset_i)
+      ,.yumi_i(write_en_icache & w_refill_i)
+      ,.o(lfsr_lo)
+    );
 
-  wire [lg_icache_ways_lp-1:0] write_way = (icache_ways_p == 1)
-    ? '0
-    : (w_refill_i ? victim_way : w_tag[0+:lg_icache_ways_lp]);
-
-  assign fill_cnt_li = w_refill_i
-    ? lg_icache_ways_lp'(fill_cnt_lo[victim_way] + 1'b1)
-    : '0;
+    assign write_way = w_refill_i
+      ? lfsr_lo[0+:lg_icache_ways_lp]
+      : w_tag[0+:lg_icache_ways_lp];
+  end
 
   for (genvar i = 0; i < icache_ways_p; i++) begin: wv
     assign write_way_v_li[i] = write_en_icache & (write_way == lg_icache_ways_lp'(i));
@@ -413,6 +407,9 @@ module icache
   initial begin
     assert ((icache_ways_p > 0) && ((icache_ways_p & (icache_ways_p-1)) == 0))
       else $error("[BSG_ERROR][ICACHE] icache_ways_p (%0d) must be a power of 2.", icache_ways_p);
+    // the victim LFSR never reaches zero, so all 7 bits would never pick way 0
+    assert (lg_icache_ways_lp < lfsr_width_lp)
+      else $error("[BSG_ERROR][ICACHE] icache_ways_p (%0d) must be at most 64.", icache_ways_p);
     assert (icache_sets_lp >= 2)
       else $error("[BSG_ERROR][ICACHE] icache needs at least 2 sets: entries=%0d, block=%0d, ways=%0d.",
         icache_entries_p, icache_block_size_in_words_p, icache_ways_p);
@@ -434,8 +431,9 @@ module icache
 
     always_ff @ (negedge clk_i) begin
       if (reset_i === 1'b0) begin
-        // A refill uses the outputs to pick its victim, so they must hold
-        // the set being refilled, and that set must not hold the block.
+        // The set being refilled must not already hold the block, or it
+        // would end up in two ways. The hit vector shows that only while
+        // the RAM outputs still hold the set, so check that too.
         if (write_en_icache & w_refill_i) begin
           assert (last_read_v_r && (last_read_addr_r == w_addr))
             else $error("[BSG_ERROR][ICACHE] refill of set %0d, but the RAM outputs hold set %0d.",

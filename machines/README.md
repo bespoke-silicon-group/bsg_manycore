@@ -29,7 +29,8 @@ Machine.machine.include parameters
                                             (constraint: 22 bits, which the linker's 16MB text space assumes).
 - BSG_MACHINE_ICACHE_BLOCK_SIZE_WORDS   =   number of words in each icache block.
 - BSG_MACHINE_ICACHE_WAYS               =   icache associativity, a power of 2 (1 = direct mapped).
-                                            Replacement is least recently filled per set.
+                                            Replacement is pseudo-random (an LFSR advanced per refill),
+                                            with no replacement bits in the RAMs.
                                             (constraint: ICACHE_ENTRIES / BLOCK_SIZE_WORDS / WAYS >= 2)
 
 - BSG_MACHINE_VCACHE_MISS_FIFO_ELS      =   number of entries in miss fifo (non-blocking vcache only).

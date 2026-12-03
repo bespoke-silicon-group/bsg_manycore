@@ -2,9 +2,10 @@
 // in a ring (loop k jumps to loop k+1, the last one back to loop 0). Every
 // loop's blocks map to the same icache sets for any geometry up to 4 KB per
 // way, so a set sees RING different blocks. With RING = ways + 1 (the default,
-// from BSG_MACHINE_ICACHE_WAYS) every visit misses and the replacement logic
-// picks a victim with every way full. The loops add up dram_arr; a wrong
-// victim or a corrupted way changes the sum or the control flow.
+// from BSG_MACHINE_ICACHE_WAYS) the ring does not fit, so visits keep missing
+// and the replacement logic picks victims with every way full. The loops add
+// up dram_arr; a wrong victim or a corrupted way changes the sum or the
+// control flow.
 
 #include "bsg_manycore_arch.h"
 #include "bsg_manycore_asm.h"

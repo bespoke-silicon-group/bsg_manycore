@@ -55,6 +55,7 @@ VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_counter_set_down.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_round_robin_arb.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_arb_round_robin.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_circular_ptr.sv
+VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_lfsr.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_imul_iterative.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_idiv_iterative.sv
 VSOURCES += $(BASEJUMP_STL_DIR)/bsg_misc/bsg_idiv_iterative_controller.sv
