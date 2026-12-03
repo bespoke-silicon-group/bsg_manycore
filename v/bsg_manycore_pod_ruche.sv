@@ -36,7 +36,7 @@ module bsg_manycore_pod_ruche
     , `BSG_INV_PARAM(icache_entries_p)
     , `BSG_INV_PARAM(icache_tag_width_p)
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , parameter icache_ways_p = 1 // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
 
     , `BSG_INV_PARAM(vcache_addr_width_p) 
     , `BSG_INV_PARAM(vcache_data_width_p) 

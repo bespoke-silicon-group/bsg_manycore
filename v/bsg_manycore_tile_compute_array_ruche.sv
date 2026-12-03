@@ -14,7 +14,7 @@ module bsg_manycore_tile_compute_array_ruche
     , `BSG_INV_PARAM(icache_entries_p ) // in words
     , `BSG_INV_PARAM(icache_tag_width_p )
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , parameter icache_ways_p = 1 // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
 
     , `BSG_INV_PARAM(vcache_size_p ) // capacity per vcache in words
     , `BSG_INV_PARAM(vcache_block_size_in_words_p )

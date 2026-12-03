@@ -27,7 +27,7 @@ module bsg_nonsynth_manycore_testbench
     , parameter `BSG_INV_PARAM(icache_entries_p)
     , parameter `BSG_INV_PARAM(icache_tag_width_p)
     , parameter `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , parameter icache_ways_p = 1 // icache associativity, a power of 2
+    , parameter `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
     , parameter `BSG_INV_PARAM(ruche_factor_X_p)
     , parameter `BSG_INV_PARAM(barrier_ruche_factor_X_p)
 

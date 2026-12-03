@@ -42,7 +42,7 @@ module icache
   #(`BSG_INV_PARAM(icache_tag_width_p)
     , `BSG_INV_PARAM(icache_entries_p) // in words, across all ways
     , `BSG_INV_PARAM(icache_block_size_in_words_p) // block size is power of 2.
-    , parameter icache_ways_p = 1 // associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p) // associativity, a power of 2
     , localparam icache_sets_lp=(icache_entries_p/icache_block_size_in_words_p/icache_ways_p)
     , icache_addr_width_lp=`BSG_SAFE_CLOG2(icache_sets_lp)
     , pc_width_lp=(icache_tag_width_p+`BSG_SAFE_CLOG2(icache_entries_p))
