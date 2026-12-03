@@ -1,0 +1,34 @@
+// RTL of one tile; build.sh fills in @BSG@ (basejump_stl), @V@ (bsg_manycore/v) and @HF@ (HardFloat)
++libext+.sv+.v
+-y @BSG@/bsg_misc
+-y @BSG@/bsg_dataflow
+-y @BSG@/bsg_mem
+-y @BSG@/bsg_noc
+-y @BSG@/bsg_cache
+-y @BSG@/bsg_fpu
+-y @BSG@/bsg_async
+-y @BSG@/bsg_clk_gen
+-y @V@
+-y @V@/vanilla_bean
+@BSG@/bsg_noc/bsg_noc_pkg.sv
+@BSG@/bsg_noc/bsg_mesh_router_pkg.sv
+@BSG@/bsg_noc/bsg_wormhole_router_pkg.sv
+@BSG@/bsg_tag/bsg_tag_pkg.sv
+@BSG@/bsg_cache/bsg_cache_pkg.sv
+@V@/bsg_manycore_pkg.sv
+@V@/vanilla_bean/bsg_vanilla_pkg.sv
+@V@/bsg_manycore_addr_pkg.sv
+@HF@/source/bsg_hardfloat_pkg.sv
+@HF@/source/fNToRecFN.v
+@HF@/source/compareRecFN.v
+@HF@/source/divSqrtRecFN.v
+@HF@/source/divSqrtRecFN_medium.v
+@HF@/source/divSqrtRecFN_small.v
+@HF@/source/iNToRecFN.v
+@HF@/source/mulAddRecFN.v
+@HF@/source/recFNToFN.v
+@HF@/source/HardFloat_rawFN.v
+@HF@/source/HardFloat_primitives.v
+@HF@/source/isSigNaNRecFN.v
+@HF@/source/recFNToIN.v
+@HF@/source/RISCV/HardFloat_specialize.v

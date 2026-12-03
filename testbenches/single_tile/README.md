@@ -1,0 +1,84 @@
+# Single-tile testbench
+
+One `bsg_manycore_tile_compute_mesh` and nothing else. The testbench (`tile_tb.sv`) plays
+the rest of the machine: a host that loads and starts the tile, and a memory model that
+answers its remote requests. It can change the timing of everything the tile sees: response
+latency, jitter, order, bursts, back-pressure, how much of the program is in the icache,
+host traffic, interrupts. A program must compute the same thing whatever the timing, and
+that is what the checks here are built on.
+
+The simulator builds in seconds and runs a program in milliseconds, so thousands of random
+programs, each under a dozen timing conditions, take minutes.
+
+## Use
+
+    make test                      # build, then the three checks below
+    make random N=2000             # more random programs per mode (default 300)
+    make test REF=origin/master    # also build that revision's RTL and compare with it
+
+It needs Verilator 5 (or VCS, with `SIM=vcs`) and Python 3. There is no RISC-V toolchain
+involved: programs are generated as machine code. `BASEJUMP_STL_DIR` defaults to
+`../basejump_stl` next to this repository and `HARDFLOAT_DIR` to `imports/HardFloat`.
+Everything is written to `build/`.
+
+## The checks
+
+- **`make random`** (`run.py`). `rv.py` generates RV32IMAF programs: integer and FP
+  arithmetic, local and remote loads and stores, AMOs, LR, fences, CSR accesses, FDIV,
+  branches, calls and loops, and in two of the five modes trace and remote interrupts, also
+  nested. Each program runs under 5 to 17 timing conditions. Every run must end without an
+  error, a failed assertion or a timeout, with no credit outstanding and both scoreboards
+  empty, and the registers and memory that the program dumps at its end must be the same
+  under every timing condition.
+- **`make cases`** (`cases.py`). 146 directed programs for situations that random programs
+  rarely reach: a remote interrupt arriving in each of 128 consecutive cycles, the trace
+  interrupt enabled by a CSR instruction that waits for a slow load, an icache that starts
+  empty and refills slowly, a line of code rewritten by the host under the running core, a
+  freeze in mid-stream, a credit limit of 1 under back-pressure. Each has an expected
+  result.
+- **`make xinit`** (`xinit.py`, Verilator only). The runs are repeated from random initial
+  values instead of zeros and must print the same, cycle for cycle. A result that depends on
+  a variable nobody initialized can differ from one simulator to the next. A four-state
+  simulator shows many such dependences as X, but it can also be optimistic about them, so
+  this check and a VCS run with `xcheck.sv` complement each other. `make xinit` takes 20
+  programs; `python3 xinit.py <first seed> <count>` takes any others.
+
+With **`REF=<git revision>`** the RTL of that revision is built under the same testbench,
+and it must print exactly what this tree prints: every traced instruction, register write
+and request, with its cycle number. That is the check for a change that should not alter
+behaviour, such as a refactoring or a feature that is off by default.
+
+With `SIM=vcs` the build is four-state and includes `xcheck.sv`, which stops the run if the
+core acts on an X after reset. Two simulators can be compared in the same way as two
+revisions:
+
+    make                                   # Verilator, in build/
+    make SIM=vcs BUILD=$PWD/build_vcs      # VCS, in build_vcs/
+    python3 run.py plain 1 300 --ref build_vcs/new/sim
+    python3 cases.py --ref build_vcs/new/sim
+
+## Reading the output
+
+    mode plain pairs 6 seeds 1..300: 0 programs with findings
+    cycles: new 27371589  ref 27371589
+
+`cycles` is the sum of the finish cycles over all runs, per simulator. A program with
+findings is listed with the timing condition and what differed, and its files stay in
+`build/runs/<mode>_<seed>` (`prog.hex` and the plusargs of each condition are enough to
+rerun it by hand; `+trace +verbose` prints every instruction, register write and request).
+`make` fails if anything has findings.
+
+## Files
+
+- `tile_tb.sv`: the testbench; its plusargs are listed at the top. Modules bound into the
+  core print the traces, check the end-of-run invariants and count events (`+cov`).
+- `rv.py`: a small RV32IMAF assembler and the random program generator.
+- `run.py`, `cases.py`, `xinit.py`: the three checks.
+- `xcheck.sv`: the four-state checks for VCS.
+- `build.sh`, `files.f.in`: build one simulator from a `v/` directory.
+
+## Limits
+
+One tile with the parameters of a 16x8 pod. The tile's own router is part of it, but there
+is no network of tiles around it, no vcache and no second core: the testbench models all of
+that. The timing is that of the modeled environment, not of a machine.
