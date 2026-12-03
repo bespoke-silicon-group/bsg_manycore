@@ -89,6 +89,7 @@ module test_bsg_manycore_tile_compute_array_ruche
     ,.icache_entries_p(1024)
     ,.icache_tag_width_p(12)
     ,.icache_block_size_in_words_p(4)
+    ,.icache_ways_p(1)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
     ,.pod_x_cord_width_p(4)

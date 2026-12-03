@@ -100,6 +100,7 @@ module test_bsg_manycore_pod_ruche
     ,.icache_entries_p(1024)
     ,.icache_tag_width_p(12)
     ,.icache_block_size_in_words_p(4)
+    ,.icache_ways_p(1)
     ,.num_vcache_rows_p(1)
     ,.vcache_addr_width_p(29)
     ,.vcache_data_width_p(data_width_p)

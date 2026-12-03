@@ -34,6 +34,7 @@ module tile_tb
   ,parameter dmem_size_p = 1024
   ,parameter icache_entries_p = 1024
   ,parameter icache_tag_width_p = 12
+  ,parameter icache_ways_p = 1
   ,parameter vcache_block_size_in_words_p = 8
   ,parameter vcache_sets_p = 64
   ,parameter vcache_ways_p = 4
@@ -131,6 +132,7 @@ module tile_tb
     ,.icache_entries_p(icache_entries_p)
     ,.icache_tag_width_p(icache_tag_width_p)
     ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+    ,.icache_ways_p(icache_ways_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
     ,.pod_x_cord_width_p(pod_x_cord_width_lp)
@@ -174,6 +176,7 @@ module tile_tb
     ,.icache_entries_p(icache_entries_p)
     ,.icache_tag_width_p(icache_tag_width_p)
     ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+    ,.icache_ways_p(icache_ways_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
     ,.pod_x_cord_width_p(pod_x_cord_width_lp)

@@ -33,6 +33,7 @@ module bsg_manycore_top_crossbar
     , parameter `BSG_INV_PARAM(icache_entries_p)
     , parameter `BSG_INV_PARAM(icache_tag_width_p)
     , parameter `BSG_INV_PARAM(icache_block_size_in_words_p)
+    , parameter `BSG_INV_PARAM(icache_ways_p)
 
     , parameter `BSG_INV_PARAM(vcache_size_p)
     , parameter `BSG_INV_PARAM(vcache_block_size_in_words_p)
@@ -193,6 +194,7 @@ module bsg_manycore_top_crossbar
           ,.icache_entries_p(icache_entries_p)
           ,.icache_tag_width_p(icache_tag_width_p)
           ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+          ,.icache_ways_p(icache_ways_p)
           ,.hetero_type_p(0)
           ,.num_tiles_x_p(num_tiles_x_p)
           ,.num_tiles_y_p(num_tiles_y_p)
