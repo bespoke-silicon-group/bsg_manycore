@@ -79,6 +79,27 @@ make run           # Verilator, SEEDS="1 2 3" by default
 make break         # X pass-over lanes cut, then Y pass-over lanes cut; each must fail
 ```
 
-Not covered: vcache tiles (stubbed E/W), `bsg_link_sdr`, ruche lane polarity at
+## Routing model
+
+`model/` holds the Python path model the routers were designed with. It builds
+the full-size system: 2x2 pods of 16 x 8 compute tiles with vcache rows (E/W
+stubbed), X and Y ruche 2, a two-row DMA block, and accelerators on the outer
+E/W edges. It walks every source/destination pair in both networks through
+the stock decoder and connection matrices and checks that the channel
+dependency graph is acyclic. It covers routing and deadlock freedom, not flow
+control; the testbench covers that. Some variants are the rejected
+alternatives, so the output shows why each rule is needed.
+
+- `tunnel.py`: E/W tunnels, Y transparent. `a_stock` and `a_unstub` fail
+  (why the strap exists); `b_mode` and `b_novc` pass.
+- `tunnel_y.py`: tunnels on all four sides. `y_funnel` passes; `y_noEW` fails
+  (why the vertical router's W/E go into the tunnel); `y_gap13` passes (pod-row
+  spacing is unconstrained).
+
+```
+make model         # about 2 minutes, prints per-variant failure counts
+```
+
+Not covered: vcache tiles (stubbed E/W; the model covers them), `bsg_link_sdr`, ruche lane polarity at
 the boundary, the barrier network, and integration with `bsg_manycore_pod_ruche`
 and the SDR wrappers.

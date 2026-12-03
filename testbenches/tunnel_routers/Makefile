@@ -29,7 +29,7 @@ VSRCS := $(BASEJUMP_STL_DIR)/bsg_misc/bsg_defines.sv \
          tunnel_tb_block.sv \
          $(TOP).sv
 
-.PHONY: run break clean
+.PHONY: run break model clean
 
 # all-to-all traffic, one run per seed
 run: $(BUILD_DIR)/obj/sim
@@ -40,6 +40,10 @@ run: $(BUILD_DIR)/obj/sim
 break: $(BUILD_DIR)/obj_xpass/sim $(BUILD_DIR)/obj_ypass/sim
 	! $(BUILD_DIR)/obj_xpass/sim +verilator+seed+1
 	! $(BUILD_DIR)/obj_ypass/sim +verilator+seed+1
+
+# Python path model of both routers at full size (no simulator, about 2 min)
+model:
+	cd model && python3 -B tunnel.py && python3 -B tunnel_y.py
 
 # g++ temporaries go in the build dir (/tmp may be a small tmpfs)
 define build
