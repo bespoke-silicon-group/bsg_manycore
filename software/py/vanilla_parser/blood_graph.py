@@ -153,6 +153,7 @@ class BloodGraph:
                        "cbo_inval",
                        "cbo_clean",
                        "cbo_flush",
+                       "cbo_zero",
                        "fence",  
                        "csrrw",  
                        "csrrs",  

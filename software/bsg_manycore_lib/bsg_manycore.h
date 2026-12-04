@@ -158,6 +158,9 @@ static inline void bsg_cbo_clean_block(void *p) {
 static inline void bsg_cbo_inv_block(void *p) {
     __asm__ volatile (".insn i 0x0f, 2, x0, %0, 0" : : "r"(p) : "memory");
 }
+static inline void bsg_cbo_zero_block(void *p) {
+    __asm__ volatile (".insn i 0x0f, 2, x0, %0, 4" : : "r"(p) : "memory");
+}
 
 #else
 #error Unsupported Compiler!
