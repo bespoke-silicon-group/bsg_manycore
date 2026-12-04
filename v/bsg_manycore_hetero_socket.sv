@@ -65,7 +65,7 @@ module bsg_manycore_hetero_socket
     , `BSG_INV_PARAM(icache_entries_p ) // in words
     , `BSG_INV_PARAM(icache_tag_width_p )
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p)
     , `BSG_INV_PARAM(num_vcache_rows_p )
     , `BSG_INV_PARAM(vcache_size_p )
     , debug_p = 0

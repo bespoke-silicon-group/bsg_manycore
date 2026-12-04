@@ -27,7 +27,7 @@ module vanilla_core
     , `BSG_INV_PARAM(barrier_dirs_p)
 
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p)
    
     , localparam barrier_lg_dirs_lp=`BSG_SAFE_CLOG2(barrier_dirs_p+1)
     , parameter credit_counter_width_p=`BSG_WIDTH(32)

@@ -18,7 +18,6 @@ import subprocess
 
 ################################
 # EPA Constants
-# The icache EPA is 1 << (icache PC width); see init below.
 
 CSR_BASE = 0x8000
 CSR_FREEZE = 0 | CSR_BASE
@@ -39,12 +38,11 @@ class NBF:
     # fixed arch params
     self.data_width = 32
 
-    # icache: total words, tag width and ways. The PC is tag width +
-    # log2(entries) bits, and the icache EPA is the bit above it.
+    # icache: total words and ways. Its EPA is the bit above the PC, which is
+    # tag width + log2(entries) bits.
     self.icache_size = config["icache_entries"]
-    self.icache_tag_width = config["icache_tag_width"]
     self.icache_ways = config["icache_ways"]
-    self.icache_base_epa = 1 << (self.icache_tag_width + self.safe_clog2(self.icache_size))
+    self.icache_base_epa = 1 << (config["icache_tag_width"] + self.safe_clog2(self.icache_size))
 
     # input binary
     self.riscv_file = config["riscv_file"]
@@ -284,16 +282,12 @@ class NBF:
 
   # initialize icache
   #
-  # The icache has no valid bits: these writes are what fill it. A
-  # set-associative icache gets every word below icache_size, with 0 where
-  # the binary has none, so no way is left holding a stale tag that could
-  # match a block another way also holds.
+  # The icache has no valid bits: these writes are what fill it. With more
+  # than one way, every word below icache_size is written, 0 where the binary
+  # has none, so no way keeps a stale tag that matches a block in another way.
   def init_icache(self, pod_origin_x, pod_origin_y):
-    if self.icache_ways > 1:
-      icache_words = [(addr, self.dram_data.get(0x20000000 + addr, 0)) for addr in range(self.icache_size)]
-    else:
-      icache_words = [(k - 0x20000000, self.dram_data[k]) for k in sorted(self.dram_data.keys())
-                      if k - 0x20000000 < self.icache_size]
+    icache_words = [(addr, self.dram_data.get(0x20000000 + addr, 0)) for addr in range(self.icache_size)
+                    if self.icache_ways > 1 or 0x20000000 + addr in self.dram_data]
 
     for x in range(self.tg_dim_x):
       for y in range(self.tg_dim_y):
@@ -553,10 +547,7 @@ class NBF:
 #
 if __name__ == "__main__":
 
-  # The icache entries, tag width and ways are optional, for machines that
-  # do not set them; they default to the original 1024 / 12 / 1.
-  if 24 <= len(sys.argv) <= 27:
-    icache_args = [int(a) for a in sys.argv[24:]] + [1024, 12, 1][len(sys.argv)-24:]
+  if len(sys.argv) == 27:
     # config setting
     config = {
       "riscv_file" : sys.argv[1],
@@ -583,9 +574,9 @@ if __name__ == "__main__":
       "skip_zeros": int(sys.argv[21]),
       "ipoly_hashing": int(sys.argv[22]),
       "num_vcache_rows" : int(sys.argv[23]),
-      "icache_entries": icache_args[0],
-      "icache_tag_width": icache_args[1],
-      "icache_ways": icache_args[2],
+      "icache_entries": int(sys.argv[24]),
+      "icache_tag_width": int(sys.argv[25]),
+      "icache_ways": int(sys.argv[26]),
     }
 
     converter = NBF(config)
@@ -603,6 +594,6 @@ if __name__ == "__main__":
     command += "{skip_zeros} "
     command += "{ipoly_hashing} "
     command += "{num_vcache_rows} "
-    command += "[{icache_entries} [{icache_tag_width} [{icache_ways}]]]"
+    command += "{icache_entries} {icache_tag_width} {icache_ways}"
     print(command)
 

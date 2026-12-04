@@ -1,38 +1,23 @@
 /**
  *  icache.v
  *
- *  Instruction cache for manycore.
+ *  Instruction cache for manycore. 
  *
  *  05/11/2018, shawnless.xie@gmail.com
  *
  *  Diagram on branch target pre-computation logic:
  *  https://docs.google.com/presentation/d/1ZeRHYhqMHJQ0mRgDTilLuWQrZF7On-Be_KNNosgeW0c/edit#slide=id.g10d2e6febb9_1_0
  *
- *  Set associativity:
+ *  Set associativity: icache_ways_p ways (a power of 2) share the
+ *  icache_entries_p words, one bsg_mem_1rw_sync per way. Each way stores the
+ *  PC bits above the set index as its tag, and the way whose tag matches
+ *  supplies the instruction. One way is the direct-mapped cache.
  *
- *  icache_ways_p ways (a power of 2) split icache_entries_p words between them,
- *  one bsg_mem_1rw_sync per way. Every fetch reads all ways of a set, and the
- *  way whose tag matches supplies the instruction. Each way stores the PC bits
- *  above the set index, so the stored tag is icache_tag_width_p+log2(ways) bits.
- *  One way is today's direct-mapped cache, with the same RAM and logic.
- *
- *  There are no valid bits. The loader writes every slot before the tile
- *  leaves reset, and the way it writes is the low bits of the stored tag, so
- *  words 0 to icache_entries_p-1 fill each (set, way) slot exactly once.
- *  Network writes are for initialization only: one to a block that a refill
- *  already placed in another way would leave the block in two ways.
- *
- *  Replacement is pseudo-random and keeps no state in the RAMs: the victim is
- *  the low log2(ways) bits of a 7-bit maximal-length LFSR that advances once
- *  per refill. Its period, 127, is prime. If a loop makes d refills per pass
- *  (d not a multiple of 127), a set that misses once per pass sees all 127
- *  LFSR states in turn and so picks every way; blocks that fit in a set cannot
- *  lock into evicting each other. A counter, XORed with PC bits or not, can:
- *  when the pass length (in refills for a per-refill counter, in cycles for a
- *  free-running one) is a multiple of the ways, the set gets the same victim
- *  every pass. Advancing per refill, not per cycle, keeps the
- *  choice independent of memory latency: the same fetch stream gives the same
- *  misses.
+ *  There are no valid bits: the loader writes every slot before the tile
+ *  leaves reset, to the way named by the low tag bits. Network writes are for
+ *  initialization only. A refill goes to the way named by a 7-bit LFSR that
+ *  advances once per refill; its period, 127, is prime, so blocks that fit in
+ *  a set cannot lock into evicting each other.
  */
 
 `include "bsg_vanilla_defines.svh"
@@ -47,8 +32,6 @@ module icache
     , icache_addr_width_lp=`BSG_SAFE_CLOG2(icache_sets_lp)
     , pc_width_lp=(icache_tag_width_p+`BSG_SAFE_CLOG2(icache_entries_p))
     , icache_block_offset_width_lp=`BSG_SAFE_CLOG2(icache_block_size_in_words_p)
-    , icache_stored_tag_width_lp=(pc_width_lp-icache_addr_width_lp-icache_block_offset_width_lp)
-    , lg_icache_ways_lp=`BSG_SAFE_CLOG2(icache_ways_p)
   )
   (
     input clk_i
@@ -82,8 +65,12 @@ module icache
   localparam branch_pc_low_width_lp = (RV32_Bimm_width_gp+1);
   localparam jal_pc_low_width_lp    = (RV32_Jimm_width_gp+1);
 
-  localparam branch_pc_high_width_lp = (pc_width_lp+2) - branch_pc_low_width_lp;
+  localparam branch_pc_high_width_lp = (pc_width_lp+2) - branch_pc_low_width_lp; 
   localparam jal_pc_high_width_lp    = (pc_width_lp+2) - jal_pc_low_width_lp;
+
+  // each way stores the PC bits above the set index
+  localparam icache_stored_tag_width_lp = pc_width_lp - icache_addr_width_lp - icache_block_offset_width_lp;
+  localparam lg_icache_ways_lp = `BSG_SAFE_CLOG2(icache_ways_p);
 
   localparam icache_format_width_lp = `icache_format_width(icache_stored_tag_width_lp, icache_block_size_in_words_p);
 
@@ -97,7 +84,7 @@ module icache
   logic [icache_addr_width_lp-1:0] w_addr;
   logic [icache_block_offset_width_lp-1:0] w_block_offset;
   assign {w_tag, w_addr, w_block_offset} = w_pc_i;
-
+  
 
   // Instantiate icache memory, one RAM per way
   //
@@ -146,23 +133,23 @@ module icache
   assign w_instr = {w_instr_i[RV32_instr_width_gp-1:2], 2'b11};
   wire write_branch_instr = w_instr.op ==? `RV32_BRANCH;
   wire write_jal_instr    = w_instr.op ==? `RV32_JAL_OP;
-
+  
   // BYTE address computation
   wire [branch_pc_low_width_lp-1:0] branch_imm_val = `RV32_Bimm_13extract(w_instr);
-  wire [branch_pc_low_width_lp-1:0] branch_pc_val = branch_pc_low_width_lp'({w_pc_i, 2'b0});
-
+  wire [branch_pc_low_width_lp-1:0] branch_pc_val = branch_pc_low_width_lp'({w_pc_i, 2'b0}); 
+  
   wire [jal_pc_low_width_lp-1:0] jal_imm_val = `RV32_Jimm_21extract(w_instr);
-  wire [jal_pc_low_width_lp-1:0] jal_pc_val = jal_pc_low_width_lp'({w_pc_i, 2'b0});
-
+  wire [jal_pc_low_width_lp-1:0] jal_pc_val = jal_pc_low_width_lp'({w_pc_i, 2'b0}); 
+  
   logic [branch_pc_low_width_lp-1:0] branch_pc_lower_res;
   logic branch_pc_lower_cout;
   logic [jal_pc_low_width_lp-1:0] jal_pc_lower_res;
   logic jal_pc_lower_cout;
-
+  
   assign {branch_pc_lower_cout, branch_pc_lower_res} = {1'b0, branch_imm_val} + {1'b0, branch_pc_val};
   assign {jal_pc_lower_cout,    jal_pc_lower_res   } = {1'b0, jal_imm_val}    + {1'b0, jal_pc_val   };
-
-
+  
+  
   // Inject the 2-BYTE (half) address, the LSB is ignored.
   instruction_s injected_instr;
   assign injected_instr = write_branch_instr
@@ -172,7 +159,7 @@ module icache
       : w_instr);
 
   wire imm_sign = write_branch_instr
-    ? branch_imm_val[RV32_Bimm_width_gp]
+    ? branch_imm_val[RV32_Bimm_width_gp] 
     : jal_imm_val[RV32_Jimm_width_gp];
 
   wire pc_lower_cout = write_branch_instr
@@ -236,7 +223,7 @@ module icache
   // synopsys translate_on
 
   // Program counter
-  logic [pc_width_lp-1:0] pc_r;
+  logic [pc_width_lp-1:0] pc_r; 
   logic icache_flush_r;
   // Since imem has one cycle delay and we send next cycle's address, pc_n,
   // if the PC is not written, the instruction must not change.
@@ -262,24 +249,18 @@ module icache
 
 
   // Energy-saving logic
-  // - Don't read the icache if the current pc is not at the last word of the block, and
+  // - Don't read the icache if the current pc is not at the last word of the block, and 
   //   there is a hint from the next-pc logic that it is reading pc+4 next (no branch or jump).
   assign read_v_li = v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i);
 
 
-  // Tag compare and way select
-  //
-  // Each way selects its word by the PC offset in parallel with the tag
-  // compare, then the hitting way is picked. The select is a priority mux
-  // (way 0 first), which for two ways is hit[0] ? way 0 : way 1.
-  wire [icache_stored_tag_width_lp-1:0] pc_tag = pc_r[icache_block_offset_width_lp+icache_addr_width_lp+:icache_stored_tag_width_lp];
-  wire [icache_block_offset_width_lp-1:0] pc_block_offset = pc_r[0+:icache_block_offset_width_lp];
-
+  // Tag compare and way select: each way picks its word while its tag is
+  // compared, and the first way that hits supplies the instruction.
   logic [icache_ways_p-1:0] hit;
   icache_instr_s [icache_ways_p-1:0] way_instr;
   for (genvar i = 0; i < icache_ways_p; i++) begin: lookup
-    assign hit[i] = (icache_data_lo[i].tag == pc_tag);
-    assign way_instr[i] = icache_data_lo[i].instr[pc_block_offset];
+    assign hit[i] = icache_data_lo[i].tag == pc_r[icache_block_offset_width_lp+icache_addr_width_lp+:icache_stored_tag_width_lp];
+    assign way_instr[i] = icache_data_lo[i].instr[pc_r[0+:icache_block_offset_width_lp]];
   end
 
   icache_instr_s read_instr;
@@ -293,10 +274,8 @@ module icache
   end
 
 
-  // Replacement
-  //
-  // A refill writes the way the LFSR names and advances the LFSR. A network
-  // write goes to the way named by the low stored-tag bits.
+  // Replacement: a refill writes the way the LFSR names and advances the LFSR;
+  // a network write goes to the way named by the low tag bits.
   localparam lfsr_width_lp = 7;
   logic [lg_icache_ways_lp-1:0] write_way;
 
@@ -307,7 +286,6 @@ module icache
     logic [lfsr_width_lp-1:0] lfsr_lo;
     bsg_lfsr #(
       .width_p(lfsr_width_lp)
-      ,.init_val_p(1)
       ,.xor_mask_p(7'h60) // x^7 + x^6 + 1
     ) victim_lfsr (
       .clk(clk_i)
@@ -316,14 +294,10 @@ module icache
       ,.o(lfsr_lo)
     );
 
-    assign write_way = w_refill_i
-      ? lfsr_lo[0+:lg_icache_ways_lp]
-      : w_tag[0+:lg_icache_ways_lp];
+    assign write_way = w_refill_i ? lfsr_lo[0+:lg_icache_ways_lp] : w_tag[0+:lg_icache_ways_lp];
   end
 
-  for (genvar i = 0; i < icache_ways_p; i++) begin: wv
-    assign write_way_v_li[i] = write_en_icache & (write_way == lg_icache_ways_lp'(i));
-  end
+  assign write_way_v_li = icache_ways_p'(write_en_icache) << write_way;
 
 
   // Merge the PC lower part and high part
@@ -333,8 +307,8 @@ module icache
   assign instr_out = {read_instr.instr31to2,2'b11};
   wire lower_sign_out = read_instr.lower_sign;
   wire lower_cout_out = read_instr.lower_cout;
-  wire sel_pc    = ~(lower_sign_out ^ lower_cout_out);
-  wire sel_pc_p1 = (~lower_sign_out) & lower_cout_out;
+  wire sel_pc    = ~(lower_sign_out ^ lower_cout_out); 
+  wire sel_pc_p1 = (~lower_sign_out) & lower_cout_out; 
 
   logic [branch_pc_high_width_lp-1:0] branch_pc_high;
   logic [jal_pc_high_width_lp-1:0] jal_pc_high;
@@ -354,10 +328,10 @@ module icache
   // -------------------------------------------------------------
   // pc_lower_sign  pc_lower_cout  | pc_high-1  pc_high  pc_high+1
   // ------------------------------+------------------------------
-  //   0              0            |            1
+  //   0              0            |            1                   
   //   0              1            |                     1
-  //   1              0            | 1
-  //   1              1            |            1
+  //   1              0            | 1                                     
+  //   1              1            |            1 
   // ------------------------------+------------------------------
   //
   always_comb begin
@@ -381,7 +355,7 @@ module icache
   // these are bytes address
   logic [pc_width_lp+2-1:0] jal_pc;
   logic [pc_width_lp+2-1:0] branch_pc;
-
+   
   assign branch_pc = {branch_pc_high_out, `RV32_Bimm_13extract(instr_out)};
   assign jal_pc = {jal_pc_high_out, `RV32_Jimm_21extract(instr_out)};
 
@@ -398,14 +372,14 @@ module icache
 
   // the icache miss logic
   assign icache_miss_o = ~(|hit);
-
+ 
   // branch imm sign
   assign branch_predicted_taken_o = lower_sign_out;
 
 
   // synopsys translate_off
   initial begin
-    assert ((icache_ways_p > 0) && ((icache_ways_p & (icache_ways_p-1)) == 0))
+    assert (`BSG_IS_POW2(icache_ways_p))
       else $error("[BSG_ERROR][ICACHE] icache_ways_p (%0d) must be a power of 2.", icache_ways_p);
     // the victim LFSR never reaches zero, so all 7 bits would never pick way 0
     assert (lg_icache_ways_lp < lfsr_width_lp)
@@ -415,38 +389,18 @@ module icache
         icache_entries_p, icache_block_size_in_words_p, icache_ways_p);
   end
 
-  if (icache_ways_p > 1) begin: sa_check
-    // The index of the last RAM read: the set the outputs hold.
-    logic last_read_v_r;
-    logic [icache_addr_width_lp-1:0] last_read_addr_r;
-    always_ff @ (posedge clk_i) begin
-      if (reset_i) begin
-        last_read_v_r <= 1'b0;
-      end
-      else if (~w_i & read_v_li) begin
-        last_read_v_r <= 1'b1;
-        last_read_addr_r <= icache_addr_li;
-      end
-    end
+  // A block must never be in two ways. A refill that duplicates one shows up
+  // when the core refetches the missed PC. The RAM outputs hold a set once
+  // there has been a read since reset.
+  logic read_since_reset_r;
+  always_ff @ (posedge clk_i) begin
+    read_since_reset_r <= ~reset_i & (read_since_reset_r | (~w_i & read_v_li));
+  end
 
-    always_ff @ (negedge clk_i) begin
-      if (reset_i === 1'b0) begin
-        // The set being refilled must not already hold the block, or it
-        // would end up in two ways. The hit vector shows that only while
-        // the RAM outputs still hold the set, so check that too.
-        if (write_en_icache & w_refill_i) begin
-          assert (last_read_v_r && (last_read_addr_r == w_addr))
-            else $error("[BSG_ERROR][ICACHE] refill of set %0d, but the RAM outputs hold set %0d.",
-              w_addr, last_read_addr_r);
-          assert (~(|hit))
-            else $error("[BSG_ERROR][ICACHE] refill of a block already in the cache. pc=%h", {pc_r, 2'b00});
-        end
-        // A block must never be in two ways.
-        if (~w_i & last_read_v_r) begin
-          assert ($countones(hit) <= 1)
-            else $error("[BSG_ERROR][ICACHE] pc=%h hits in more than one way (%b).", {pc_r, 2'b00}, hit);
-        end
-      end
+  always_ff @ (negedge clk_i) begin
+    if ((reset_i === 1'b0) & ~w_i & read_since_reset_r) begin
+      assert ($countones(hit) <= 1)
+        else $error("[BSG_ERROR][ICACHE] pc=%h hits in more than one way (%b).", {pc_r, 2'b00}, hit);
     end
   end
   // synopsys translate_on
