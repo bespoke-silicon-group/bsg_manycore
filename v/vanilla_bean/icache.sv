@@ -9,9 +9,10 @@
  *  https://docs.google.com/presentation/d/1ZeRHYhqMHJQ0mRgDTilLuWQrZF7On-Be_KNNosgeW0c/edit#slide=id.g10d2e6febb9_1_0
  *
  *  Set associativity: icache_ways_p ways (a power of 2) share the
- *  icache_entries_p words, one bsg_mem_1rw_sync per way. Each way stores the
- *  PC bits above the set index as its tag, and the way whose tag matches
- *  supplies the instruction. One way is the direct-mapped cache.
+ *  icache_entries_p words. One RAM row holds a set, its ways side by side, and
+ *  a write updates only the way it names through the RAM's bit mask. Each way
+ *  stores the PC bits above the set index as its tag, and the way whose tag
+ *  matches supplies the instruction. One way is the direct-mapped cache.
  *
  *  There are no valid bits: the loader writes every slot before the tile
  *  leaves reset, to the way named by the low tag bits. Network writes are for
@@ -86,27 +87,53 @@ module icache
   assign {w_tag, w_addr, w_block_offset} = w_pc_i;
   
 
-  // Instantiate icache memory, one RAM per way
+  // Instantiate icache memory, one row per set
   //
-  logic read_v_li;
-  logic [icache_ways_p-1:0] write_way_v_li;
+  logic v_li;
+  logic [lg_icache_ways_lp-1:0] write_way;
   icache_format_s icache_data_li;
   icache_format_s [icache_ways_p-1:0] icache_data_lo;
   logic [icache_addr_width_lp-1:0] icache_addr_li;
 
-  for (genvar i = 0; i < icache_ways_p; i++) begin: way
+  if (icache_ways_p == 1) begin: dm
     bsg_mem_1rw_sync #(
       .width_p(icache_format_width_lp)
       ,.els_p(icache_sets_lp)
       ,.latch_last_read_p(1)
-    ) imem (
+    ) imem_0 (
       .clk_i(clk_i)
       ,.reset_i(reset_i)
-      ,.v_i(w_i ? write_way_v_li[i] : read_v_li)
+      ,.v_i(v_li)
       ,.w_i(w_i)
       ,.addr_i(icache_addr_li)
       ,.data_i(icache_data_li)
-      ,.data_o(icache_data_lo[i])
+      ,.data_o(icache_data_lo)
+    );
+  end
+  else begin: sa
+    // a write replaces only the way it names
+    logic [icache_ways_p*icache_format_width_lp-1:0] w_mask_li;
+    bsg_expand_bitmask #(
+      .in_width_p(icache_ways_p)
+      ,.expand_p(icache_format_width_lp)
+    ) way_mask (
+      .i(icache_ways_p'(1) << write_way)
+      ,.o(w_mask_li)
+    );
+
+    bsg_mem_1rw_sync_mask_write_bit #(
+      .width_p(icache_ways_p*icache_format_width_lp)
+      ,.els_p(icache_sets_lp)
+      ,.latch_last_read_p(1)
+    ) imem_0 (
+      .clk_i(clk_i)
+      ,.reset_i(reset_i)
+      ,.v_i(v_li)
+      ,.w_i(w_i)
+      ,.addr_i(icache_addr_li)
+      ,.data_i({icache_ways_p{icache_data_li}})
+      ,.w_mask_i(w_mask_li)
+      ,.data_o(icache_data_lo)
     );
   end
 
@@ -251,7 +278,9 @@ module icache
   // Energy-saving logic
   // - Don't read the icache if the current pc is not at the last word of the block, and 
   //   there is a hint from the next-pc logic that it is reading pc+4 next (no branch or jump).
-  assign read_v_li = v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i);
+  assign v_li = w_i
+    ? write_en_icache
+    : (v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i));
 
 
   // Tag compare and way select: each way picks its word while its tag is
@@ -277,7 +306,6 @@ module icache
   // Replacement: a refill writes the way the LFSR names and advances the LFSR;
   // a network write goes to the way named by the low tag bits.
   localparam lfsr_width_lp = 7;
-  logic [lg_icache_ways_lp-1:0] write_way;
 
   if (icache_ways_p == 1) begin: dm_way
     assign write_way = '0;
@@ -296,8 +324,6 @@ module icache
 
     assign write_way = w_refill_i ? lfsr_lo[0+:lg_icache_ways_lp] : w_tag[0+:lg_icache_ways_lp];
   end
-
-  assign write_way_v_li = icache_ways_p'(write_en_icache) << write_way;
 
 
   // Merge the PC lower part and high part
@@ -394,7 +420,7 @@ module icache
   // there has been a read since reset.
   logic read_since_reset_r;
   always_ff @ (posedge clk_i) begin
-    read_since_reset_r <= ~reset_i & (read_since_reset_r | (~w_i & read_v_li));
+    read_since_reset_r <= ~reset_i & (read_since_reset_r | (~w_i & v_li));
   end
 
   always_ff @ (negedge clk_i) begin
