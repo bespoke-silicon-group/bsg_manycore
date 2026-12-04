@@ -3,7 +3,7 @@
 
 A random program (rv.py) runs on this tree's simulator under 5 to 17 timing conditions of the
 testbench: response latency, jitter, reordering, bursts, back-pressure, a cold icache, host
-traffic, interrupts. For every program:
+traffic (including loads of the icache), interrupts. For every program:
   1. every run ends without an error, a failed assertion or a timeout, with credits and
      scoreboards clean;
   2. the final state (registers, FP registers, fcsr, memory windows) is the same under every
@@ -31,6 +31,9 @@ import rv
 
 BUILD = os.environ.get('BUILD', os.path.join(HERE, 'build'))
 MAXC = 400000
+ICACHE_EPA = 1 << 22  # word EPA of the icache: PC 0
+ICACHE_ENTRIES = 1024
+ICACHE_WINDOW = 0x2000  # word EPA of the icache window: the word in slot 0; + ICACHE_ENTRIES: its PC
 # the interrupt counters that the handlers keep: they depend on when interrupts arrive
 IRQ_EPAS = ('00001f0', '00001f1')
 CLEAN = '[INV] remote_req_counter=3 out_credits_used=0 aq=0 int_sb=00000000 float_sb=00000000'
@@ -44,12 +47,21 @@ def variants(mode, seed, d, g):
     v = []
     if mode in ('plain', 'int', 'far'):
         ev = '%s/ev.txt' % d
+        ri = random.Random(seed * 7919 + 2)
+        nwords = len(g.p.items)
         with open(ev, 'w') as f:
             t = 0
             for _ in range(400):
                 t += r.randrange(1, 12)
                 if r.random() < 0.5: f.write('%d 1 %x 0\n' % (t, r.randrange(0, 1024)))
                 else: f.write('%d 0 %x %x\n' % (t, r.randrange(0, 400), r.getrandbits(32)))
+                # icache loads of the program's PCs, or of their slots through the window,
+                # sometimes back to back
+                for _ in range(ri.choice([0, 0, 1, 1, 2, 3])):
+                    pc = ri.randrange(0, nwords)
+                    slot = pc % ICACHE_ENTRIES
+                    a = ri.choice([ICACHE_EPA + pc, ICACHE_WINDOW + slot, ICACHE_WINDOW + ICACHE_ENTRIES + slot])
+                    f.write('%d 1 %x 0\n' % (t, a))
         v = [('ref',      [dm, '+lat=4']),
              ('lat0',     [dm, '+lat=0']),
              ('lat1',     [dm, '+lat=1']),
@@ -61,8 +73,8 @@ def variants(mode, seed, d, g):
              ('mix',      [dm, '+lat=0', '+jitter=3', '+burst=4', '+reorder', '+bp_fwd=30', S]),
              ('miss',     [dm, '+lat=4', '+icache_words=%d' % (4 * r.randrange(0, 60)), '+jitter=2', S]),
              ('cold',     [dm, '+lat=0', '+icache_words=0', '+reorder', '+jitter=6', '+burst=2', S]),
-             ('hostio',   [dm, '+lat=2', '+jitter=3', '+events=' + ev, '+bp_rev=30', S]),
-             ('hostmix',  [dm, '+lat=0', '+burst=3', '+reorder', '+events=' + ev, '+icache_words=%d' % (4 * r.randrange(0, 60)), S]),
+             ('hostio',   [dm, '+lat=2', '+jitter=3', '+events=' + ev, '+bp_rev=30', '+readback', S]),
+             ('hostmix',  [dm, '+lat=0', '+burst=3', '+reorder', '+events=' + ev, '+icache_words=%d' % (4 * r.randrange(0, 60)), '+readback', S]),
              ('slow',     [dm, '+lat=60', '+jitter=40', '+reorder', S]),
              ('bp90',     [dm, '+lat=1', '+bp_fwd=90', S]),
              ('burst8',   [dm, '+lat=0', '+burst=8', '+reorder', '+jitter=20', S]),

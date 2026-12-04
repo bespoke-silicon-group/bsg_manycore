@@ -60,9 +60,12 @@ module vanilla_core
 
     // from network
     , input icache_v_i
+    , input icache_w_i
+    , input icache_read_e icache_read_i
     , input [pc_width_lp-1:0] icache_pc_i
     , input [data_width_p-1:0] icache_instr_i
     , output logic icache_yumi_o
+    , output logic [data_width_p-1:0] icache_instr_o // read data, the cycle after icache_yumi_o
     
     , input ifetch_v_i
     , input [data_width_p-1:0] ifetch_instr_i
@@ -161,6 +164,8 @@ module vanilla_core
   logic icache_flush;
   logic icache_flush_r_lo;
   logic icache_branch_predicted_taken_lo;
+  logic icache_net_read_li;
+  logic icache_reread_lo;
 
   logic [pc_width_lp-1:0] jalr_prediction; 
   logic [pc_width_lp-1:0] pred_or_jump_addr; 
@@ -182,6 +187,11 @@ module vanilla_core
 
     ,.w_pc_i(icache_w_pc)
     ,.w_instr_i(icache_winstr)
+
+    ,.net_read_i(icache_net_read_li)
+    ,.net_read_kind_i(icache_read_i)
+    ,.net_data_o(icache_instr_o)
+    ,.reread_o(icache_reread_lo)
 
     ,.pc_i(pc_n)
     ,.jalr_prediction_i(jalr_prediction)
@@ -1119,6 +1129,7 @@ module vanilla_core
 
   // IF stall signals
   logic stall_icache_store;
+  logic stall_icache_load;
 
   // ID stall signals
   logic stall_depend_long_op;
@@ -1159,6 +1170,7 @@ module vanilla_core
     | stall_barrier;
 
   wire stall_all = stall_icache_store
+    | stall_icache_load
     | stall_remote_ld_wb
     | stall_ifetch_wait
     | stall_remote_flw_wb;
@@ -1252,10 +1264,17 @@ module vanilla_core
     ? wb_ctrl_r.icache_miss
     : (~icache_miss | flush | reset_down);
 
-  assign icache_v_li = icache_v_i | ifetch_v_i
+  // A network access to the icache waits for a refill word, and for the cycle
+  // after one: the core reads the missed PC again then, and the WB stage does
+  // not hold the miss through a stall.
+  assign icache_yumi_o = icache_v_i & ~ifetch_v_i & ~wb_ctrl_r.icache_miss;
+  wire icache_net_write = icache_yumi_o & icache_w_i;
+  assign icache_net_read_li = icache_yumi_o & ~icache_w_i;
+
+  assign icache_v_li = icache_net_write | ifetch_v_i
     | (read_icache & ~reset_i & ~stall_all & ~(stall_id & ~flush));
 
-  assign icache_w_li = icache_v_i | ifetch_v_i;
+  assign icache_w_li = icache_net_write | ifetch_v_i;
 
   assign icache_w_pc = ifetch_v_i
     ? {pc_r[pc_width_lp-1:lg_icache_block_size_in_words_lp], ifetch_count_r}
@@ -1265,11 +1284,14 @@ module vanilla_core
     ? ifetch_instr_i
     : icache_instr_i;
 
-  assign icache_yumi_o = icache_v_i & ~ifetch_v_i;
-
   assign icache_flush = flush | icache_miss_in_pipe;
   
-  assign stall_icache_store = icache_v_i & icache_yumi_o;
+  assign stall_icache_store = icache_net_write;
+
+  // A network read takes the RAM, and then the core waits until pc_r's line is
+  // read again. While a miss is in the pipeline it ignores the fetch output and
+  // reads the missed PC itself, so it does not wait.
+  assign stall_icache_load = icache_net_read_li | (icache_reread_lo & ~icache_miss_in_pipe);
 
 
   // IF -> ID

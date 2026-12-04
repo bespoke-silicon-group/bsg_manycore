@@ -58,9 +58,12 @@ module network_rx
     , input remote_dmem_yumi_i
 
     , output logic icache_v_o
+    , output logic icache_w_o
+    , output icache_read_e icache_read_o
     , output logic [pc_width_lp-1:0] icache_pc_o
     , output logic [data_width_p-1:0] icache_instr_o
     , input icache_yumi_i
+    , input [data_width_p-1:0] icache_instr_i
 
     , output logic freeze_o
     , output logic [x_subcord_width_p-1:0] tgo_x_o
@@ -87,7 +90,17 @@ module network_rx
   wire is_dmem_addr = (addr_i[addr_width_p-1:dmem_addr_width_lp] == '0);
   // icache addr space (1024-entry, 12-bit tag):
   // EPA = 0000_01tt_tttt_tttt_tt??_????_???? (word addr)
+  // A load returns the word at that PC as it was stored (bits [1:0] read as
+  // 2'b11), or 0 if the icache holds another block there.
   wire is_icache_addr = addr_i[pc_width_lp] & (addr_i[addr_width_p-1:pc_width_lp+1] == '0);
+
+  // icache window, for tiles: their EVAs reach 14 bits of EPA. Loads only.
+  // EPA = 0000_0000_0010_0s??_????_???? (word addr; ? = icache slot, the PC bits below the tag)
+  // s=0: the word in that slot as it was stored
+  // s=1: the PC (byte address) of that word
+  // Loads of the icache return the whole word, whatever the load size.
+  localparam icache_window_epa_lp = 'h2000;
+  wire is_icache_window_addr = (addr_i >> (icache_addr_width_lp+1)) == (icache_window_epa_lp >> (icache_addr_width_lp+1));
 
   wire is_csr_addr = addr_i[epa_word_addr_width_gp-1]
     & (addr_i[addr_width_p-1:epa_word_addr_width_gp] == '0);
@@ -165,6 +178,7 @@ module network_rx
   //
   logic freeze_n;
   logic send_dmem_data_r, send_dmem_data_n;
+  logic send_icache_instr_r, send_icache_instr_n;
   logic send_freeze_r, send_freeze_n;
   logic send_tgo_x_r, send_tgo_x_n;
   logic send_tgo_y_r, send_tgo_y_n;
@@ -181,6 +195,7 @@ module network_rx
     freeze_n = freeze_r;
 
     send_dmem_data_n = 1'b0;
+    send_icache_instr_n = 1'b0;
     send_freeze_n = 1'b0;
     send_tgo_x_n = 1'b0;
     send_tgo_y_n = 1'b0;
@@ -197,6 +212,10 @@ module network_rx
     load_info_n = load_info_r;
 
     icache_v_o = 1'b0;
+    icache_w_o = w_i;
+    icache_read_o = is_icache_window_addr
+      ? (addr_i[icache_addr_width_lp] ? e_icache_read_slot_pc : e_icache_read_slot)
+      : e_icache_read_pc;
     icache_pc_o = addr_i[0+:pc_width_lp];
     icache_instr_o = data_i;
     
@@ -264,6 +283,11 @@ module network_rx
             ? load_info_i
             : load_info_r;
         end
+        else if (is_icache_addr | is_icache_window_addr) begin
+          icache_v_o = 1'b1;
+          yumi_o = icache_yumi_i;
+          send_icache_instr_n = icache_yumi_i;
+        end
         else if (is_freeze_addr) begin
           yumi_o = 1'b1;
           send_freeze_n = 1'b1;
@@ -307,6 +331,7 @@ module network_rx
 
   always_comb begin
     returning_data_v_o = send_dmem_data_r
+      | send_icache_instr_r
       | send_freeze_r
       | send_tgo_x_r
       | send_tgo_y_r
@@ -317,6 +342,9 @@ module network_rx
       
     if (send_dmem_data_r) begin
       returning_data_o = load_data_lo;
+    end
+    else if (send_icache_instr_r) begin
+      returning_data_o = icache_instr_i;
     end
     else if (send_freeze_r) begin
       returning_data_o = {{(data_width_p-1){1'b0}}, freeze_r};
@@ -352,6 +380,7 @@ module network_rx
       freeze_r <= (1)'(freeze_init_val_p);
 
       send_dmem_data_r <= 1'b0;
+      send_icache_instr_r <= 1'b0;
       send_freeze_r <= 1'b0;
       send_tgo_x_r <= 1'b0;
       send_tgo_y_r <= 1'b0;
@@ -365,6 +394,7 @@ module network_rx
       freeze_r <= freeze_n;
 
       send_dmem_data_r <= send_dmem_data_n;
+      send_icache_instr_r <= send_icache_instr_n;
       send_freeze_r <= send_freeze_n;
       send_tgo_x_r <= send_tgo_x_n;
       send_tgo_y_r <= send_tgo_y_n;
@@ -384,7 +414,14 @@ module network_rx
 
   assign is_valid_csr_addr = is_csr_addr & 
     (is_freeze_addr | is_tgo_x_addr | is_tgo_y_addr | is_pc_init_val_addr);
-  assign is_invalid_addr = ~(is_dmem_addr | is_icache_addr | is_valid_csr_addr | is_remote_interrupt_addr);
+  assign is_invalid_addr = ~(is_dmem_addr | is_icache_addr | (is_icache_window_addr & ~w_i)
+    | is_valid_csr_addr | is_remote_interrupt_addr);
+
+  initial begin
+    assert ((dmem_size_p <= icache_window_epa_lp) && (icache_entries_p <= icache_window_epa_lp/2))
+      else $error("[BSG_ERROR][RX] DMEM (%0d words) and the icache window (2x%0d words) must fit below EPA %h.",
+        dmem_size_p, icache_entries_p, icache_window_epa_lp);
+  end
 
   always_ff @ (negedge clk_i) begin
     if (~reset_i & v_i & is_invalid_addr) begin

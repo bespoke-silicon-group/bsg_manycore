@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed cases for the single-tile testbench.
 
-146 small programs. Each runs a stream of "integer instruction, then FP instruction"
+213 small programs. Each runs a stream of "integer instruction, then FP instruction"
 sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs rarely reach:
   irq-72 .. irq-199   a remote interrupt arrives in each of 128 consecutive cycles of the
                       stream; exactly one is taken and mret returns to the recorded mepc
@@ -12,6 +12,13 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
   dense-cold          empty icache with slow, bursty refills
   live-line           the host rewrites a line of code while the core runs; then it is executed
   freeze-N            the tile is frozen for 40 cycles from cycle N of the stream
+  icread-72 .. icread-135  the host loads words of the handlers from the icache in each of 64
+                      consecutive cycles of the stream, by PC and through the window, back to
+                      back; the core must go on with the stream's own line, not the one the
+                      loads leave in the RAM
+  icread-self         the program reads its own icache through the window, by its global EVA
+  icread-cold         an empty icache with slow refills, and icache loads every 5 cycles
+  icread-live         live-line, with icache loads of the line before, during and after its rewrite
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
 exactly what this tree prints.
@@ -24,7 +31,9 @@ from multiprocessing import Pool
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import rv
-from run import BUILD, run_sim, digest, printed, first_diff
+from run import BUILD, ICACHE_EPA, ICACHE_ENTRIES, ICACHE_WINDOW, run_sim, digest, printed, first_diff
+
+SELF = 0x44910000   # global EVA of the tile itself (y=9, x=17), epa 0
 
 def program(kind, offset=0):
     p = rv.Prog()
@@ -68,6 +77,15 @@ def program(kind, offset=0):
             if kind == 'stress' and k % 4 == 0: p.sw(10, 64 + (k % 8) * 4, 3)
             pair()
         p.csr(2, 19, rv.CSR_FFLAGS, 0)
+        if kind == 'self':
+            # the word and the PC in the slots of PC 0 (a JAL) and of a branch, through the window
+            p.label('selfbr'); p.br(1, 0, 0, 'selfbr_t'); p.label('selfbr_t')
+            window = SELF + 4 * ICACHE_WINDOW
+            for i, (label, delta) in enumerate([(None, 0), (None, 4 * ICACHE_ENTRIES),
+                                                ('selfbr', 0), ('selfbr', 4 * ICACHE_ENTRIES)]):
+                if label: p.la(6, label, window + delta)
+                else: p.li(6, window + delta)
+                p.lw(7, 0, 6); p.host_store(7, 0x150 + i, 25)
     # dump the state to the host and finish
     p.label('dump'); p.csr(7, 0, rv.CSR_MSTATUS, 8); p.emit(0x0000000f)
     for x in [10, 11, 19]: p.host_store(x, 0x100 + x, 25)
@@ -89,6 +107,15 @@ def specifications():
     yield 'live', 'live-line', ['+lat=3'], 0, []
     for t in [85, 90, 95, 100, 105, 110]:
         yield 'dense', 'freeze-%d' % t, ['+lat=4'], 0, [(t, 0, 0x8000, 1), (t + 40, 0, 0x8000, 0)]
+    # the handlers (PCs 0-11) are lines unlike the stream's
+    for t in range(72, 136):
+        pc = t % 12
+        yield 'dense', 'icread-%d' % t, ['+lat=4', '+readback'], 0, \
+            [(t, 1, a, 0) for a in (ICACHE_EPA + pc, ICACHE_WINDOW + pc, ICACHE_WINDOW + ICACHE_ENTRIES + pc)]
+    yield 'dense', 'icread-cold', ['+icache_words=0', '+lat=50', '+jitter=30', '+burst=4', '+reorder', '+seed=331'], 0, \
+        [(t, 1, ICACHE_EPA + (t * 7) % 160, 0) for t in range(0, 3000, 5)]
+    yield 'live', 'icread-live', ['+lat=3', '+readback'], 0, []
+    yield 'self', 'icread-self', ['+lat=4'], 0, []
 
 # f1 at the end: 1.0 plus one for every fadd.s of the stream
 EXPECTED_F1 = {'live': '40000000', 'trace': '41880000'}   # 2.0, 17.0; all others 65.0
@@ -107,27 +134,35 @@ def generate(root):
             at = p.labels['changed']
             words = [rv.I(rv.OPI, 0, 10, 10, 1), rv.R(rv.OPFP, 0, 0, 1, 1, 2), rv.NOP, rv.J(0, 4 * (p.labels['back'] - at - 3))]
             # the host replaces all four words in order, then tells the program through DMEM
-            events = [(120 + i * 4, 0, (1 << 22) + at + i, w) for i, w in enumerate(words)]
+            events = [(120 + i * 4, 0, ICACHE_EPA + at + i, w) for i, w in enumerate(words)]
             events.append((150, 0, 512, 1))
+            if tag == 'icread-live':
+                events = sorted(events + [(t, 1, ICACHE_EPA + at + (t % 4), 0) for t in range(100, 170, 3)])
+        want = []
+        if kind == 'self':
+            w = p.words(); b = p.labels['selfbr']
+            want = ['[HOST] epa=%07x data=%08x' % (0x150 + i, v) for i, v in enumerate([w[0] | 3, 0, w[b] | 3, 4 * b])]
         args = ['+prog=%s/prog.hex' % d, '+dmem=%s/dmem.hex' % d, '+dram=%s/dram.hex' % d,
                 '+dram_base=81000800', '+pc_init=%d' % start] + timing
         if events:
             with open(d + '/events.txt', 'w') as f:
                 f.write(''.join('%d %d %x %x\n' % e for e in events))
             args.append('+events=%s/events.txt' % d)
-        cases.append((tag, kind, d, args))
+        cases.append((tag, kind, d, args, want))
     return cases
 
 def one(job):
-    (tag, kind, d, args), sims = job
+    (tag, kind, d, args, want), sims = job
     res = []
     outs = {s: run_sim(p, args, max_cycles=20000) for s, p in sims}
     dg = {s: digest(outs[s]) for s, _ in sims}
     for s, _ in sims:
         x = dg[s]; out = outs[s] or ''
         if x['bad'] or x['finish'] is None: res.append((s, 'bad: %s' % [b[:100] for b in x['bad'][:3]]))
-        want = '[HOST] epa=0000141 data=' + expected_f1(kind)
-        if x['host'].count(want) != 1: res.append((s, 'f1 at the end is not ' + expected_f1(kind)))
+        want_f1 = '[HOST] epa=0000141 data=' + expected_f1(kind)
+        if x['host'].count(want_f1) != 1: res.append((s, 'f1 at the end is not ' + expected_f1(kind)))
+        for line in want:
+            if x['host'].count(line) != 1: res.append((s, 'expected ' + line))
         if kind == 'irq':
             irq = re.findall(r'^\[IRQ\] c=\d+ mepc<=(\w+)$', out, re.M)
             ret = re.findall(r'^\[MRET\] c=\d+ to (\w+)$', out, re.M)

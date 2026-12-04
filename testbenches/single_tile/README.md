@@ -4,7 +4,7 @@ One `bsg_manycore_tile_compute_mesh` and nothing else. The testbench (`tile_tb.s
 the rest of the machine: a host that loads and starts the tile, and a memory model that
 answers its remote requests. It can change the timing of everything the tile sees: response
 latency, jitter, order, bursts, back-pressure, how much of the program is in the icache,
-host traffic, interrupts. A program must compute the same thing whatever the timing, and
+host traffic (including loads of the icache), interrupts. A program must compute the same thing whatever the timing, and
 that is what the checks here are built on.
 
 The simulator builds in seconds and runs a program in milliseconds, so thousands of random
@@ -29,13 +29,15 @@ Everything is written to `build/`.
   nested. Each program runs under 5 to 17 timing conditions. Every run must end without an
   error, a failed assertion or a timeout, with no credit outstanding and both scoreboards
   empty, and the registers and memory that the program dumps at its end must be the same
-  under every timing condition.
-- **`make cases`** (`cases.py`). 146 directed programs for situations that random programs
+  under every timing condition. Two of the conditions also load words from the icache while
+  the program runs, and read back the whole program from the icache before it starts.
+- **`make cases`** (`cases.py`). 213 directed programs for situations that random programs
   rarely reach: a remote interrupt arriving in each of 128 consecutive cycles, the trace
   interrupt enabled by a CSR instruction that waits for a slow load, an icache that starts
   empty and refills slowly, a line of code rewritten by the host under the running core, a
-  freeze in mid-stream, a credit limit of 1 under back-pressure. Each has an expected
-  result.
+  freeze in mid-stream, a credit limit of 1 under back-pressure, icache loads by the host in
+  each of 64 consecutive cycles, a program that reads its own icache through the window that
+  tiles use. Each has an expected result.
 - **`make xinit`** (`xinit.py`, Verilator only). The runs are repeated from random initial
   values instead of zeros and must print the same, cycle for cycle. A result that depends on
   a variable nobody initialized can differ from one simulator to the next. A four-state
@@ -56,6 +58,12 @@ revisions:
     make SIM=vcs BUILD=$PWD/build_vcs      # VCS, in build_vcs/
     python3 run.py plain 1 300 --ref build_vcs/new/sim
     python3 cases.py --ref build_vcs/new/sim
+
+Every host load of the icache is checked as it returns, by PC or through the window (the word
+in an icache slot, or its PC). A readback before the start must return exactly the loaded
+words; a load while the program runs must return what the icache can have been given for that
+PC or slot, from the host or from the code images, or 0 for a PC whose block is not there.
+Words read bits [1:0] as `11`, as the icache does not keep them.
 
 ## Reading the output
 

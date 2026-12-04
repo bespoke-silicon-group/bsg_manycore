@@ -95,6 +95,16 @@ typedef struct packed
 } remote_load_resp_s;
 
 
+// A network read of the icache returns the word at a PC as it was written (0 if
+// the icache holds another block there), the word in an icache slot, or the PC
+// of the word in a slot.
+typedef enum logic [1:0] {
+  e_icache_read_pc
+  ,e_icache_read_slot
+  ,e_icache_read_slot_pc
+} icache_read_e;
+
+
 // Decode control signals structures
 typedef enum logic [1:0] {
   eDIV
