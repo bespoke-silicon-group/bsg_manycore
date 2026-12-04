@@ -6,7 +6,7 @@ all: main.run
 include ../Makefile.include
 
 # Ring length: one more loop than the icache has ways, so every visit misses.
-RING ?= $(shell expr $(or $(BSG_MACHINE_ICACHE_WAYS),1) + 1)
+RING ?= $(shell expr $(BSG_MACHINE_ICACHE_WAYS) + 1)
 RISCV_GCC_EXTRA_OPTS += -DRING=$(RING)
 
 RISCV_LINK_OPTS = -march=rv32imaf -nostdlib -nostartfiles

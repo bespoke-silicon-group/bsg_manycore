@@ -10,11 +10,8 @@
 #include "bsg_manycore_arch.h"
 #include "bsg_manycore_asm.h"
 
-#ifndef RING
-#define RING 2
-#endif
-#if RING < 1 || RING > 9
-#error "icache_ring_test supports RING from 1 to 9"
+#if RING < 1
+#error "RING must be at least 1 (the Makefile sets it)"
 #endif
 
 #define N 360
@@ -37,136 +34,22 @@ test_init:
   li s2, 0 // sum
   j loop0
 
-.org (4096*1)
+// loop k sits at 4096*(k+1) and jumps to loop (k+1) mod RING
+.org 4096
 loop0:
+  .set k, 0
+  .rept RING
+  .org 4096*(k+1)
   lw t0, 0(s1)
   add s2, s2, t0
   addi s1, s1, 4
   addi s0, s0, -1
   beq x0, s0, check_result
-#if RING > 1
-  j loop1
-#else
-  j loop0
-#endif
+  j loop0 + 4096*((k+1) % RING)
+  .set k, k+1
+  .endr
 
-#if RING > 1
-.org (4096*2)
-loop1:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 2
-  j loop2
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 2
-.org (4096*3)
-loop2:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 3
-  j loop3
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 3
-.org (4096*4)
-loop3:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 4
-  j loop4
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 4
-.org (4096*5)
-loop4:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 5
-  j loop5
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 5
-.org (4096*6)
-loop5:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 6
-  j loop6
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 6
-.org (4096*7)
-loop6:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 7
-  j loop7
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 7
-.org (4096*8)
-loop7:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-#if RING > 8
-  j loop8
-#else
-  j loop0
-#endif
-#endif
-
-#if RING > 8
-.org (4096*9)
-loop8:
-  lw t0, 0(s1)
-  add s2, s2, t0
-  addi s1, s1, 4
-  addi s0, s0, -1
-  beq x0, s0, check_result
-  j loop0
-#endif
-
-.org (4096*10)
+.org 4096*(RING+1)
 check_result:
   li t0, ANSWER
   bne t0, s2, fail

@@ -27,7 +27,7 @@ module bsg_manycore_proc_vanilla
     , `BSG_INV_PARAM(num_tiles_y_p)
 
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
-    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p)
     , `BSG_INV_PARAM(ipoly_hashing_p)
 
     , localparam x_subcord_width_lp = `BSG_SAFE_CLOG2(num_tiles_x_p)

@@ -14,7 +14,7 @@ module bsg_manycore_tile_compute_mesh
     , `BSG_INV_PARAM(icache_entries_p )
     , `BSG_INV_PARAM(icache_tag_width_p )
     , `BSG_INV_PARAM(icache_block_size_in_words_p )
-    , `BSG_INV_PARAM(icache_ways_p) // icache associativity, a power of 2
+    , `BSG_INV_PARAM(icache_ways_p)
     , `BSG_INV_PARAM(x_cord_width_p )
     , `BSG_INV_PARAM(y_cord_width_p )
     , `BSG_INV_PARAM(pod_x_cord_width_p )
