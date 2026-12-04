@@ -20,6 +20,7 @@
 //   +bp_rev=<pct>       same for the tile's responses to host requests
 //   +hold_rsp=<n>       hold all responses until n cycles after unfreeze
 //   +events=<file>      lines "<cycle> <kind> <a> <b>" (hex a,b): kind 0 = host store epa=a data=b, 1 = host load epa=a
+//   +readback           read back every icache word the host loaded, before the unfreeze
 //   +seed=<n>           testbench random seed
 //   +max_cycles=<n>     timeout after unfreeze (default 200000)
 //   +trace              print EXE/WB/IRQ trace;  +verbose  print every request
@@ -268,6 +269,47 @@ module tile_tb
   int host_rsp_cnt = 0;
   int host_req_cnt = 0;
 
+  // Host loads of the icache. The icache returns the word at a PC as it was written, with
+  // bits [1:0] = 2'b11, or 0 if it holds another block there. Through the window it returns
+  // the word in a slot (the PC bits below the tag), or the PC of that word. A load must return
+  // what the icache can have been given: by the host, or by a refill from the code images
+  // (a load at a PC may also return 0). A readback before the unfreeze must return exactly
+  // what was loaded. The tile answers the host in order, so each response pairs with the
+  // oldest request.
+  localparam lg_ic_entries_lp = `BSG_SAFE_CLOG2(icache_entries_p);
+  localparam ic_window_lp = 'h2000;
+  typedef enum int {e_ic_none, e_ic_pc, e_ic_exact, e_ic_slot, e_ic_slot_pc} ic_load_e;
+  logic [31:0] ic_words [longint][$];         // pc -> the words the icache can hold for it
+  logic [31:0] ic_slot_pcs [longint][$];      // slot -> the PCs whose words it can hold
+  ic_load_e host_ic_kind [$];                 // per host request
+  logic [31:0] host_ic_a [$];                 // its PC or slot
+  logic [31:0] host_ic_exp [$];
+  int ic_loads = 0;
+  function automatic ic_load_e ic_load_kind(input [addr_width_p-1:0] epa);
+    if (epa[pc_width_lp] && (epa >> (pc_width_lp + 1)) == 0) return e_ic_pc;
+    if ((epa >> (lg_ic_entries_lp + 1)) == (ic_window_lp >> (lg_ic_entries_lp + 1)))
+      return epa[lg_ic_entries_lp] ? e_ic_slot_pc : e_ic_slot;
+    return e_ic_none;
+  endfunction
+  // A slot is the way (with more than one), the set and the offset, from the top bit down: a
+  // network write of PC p puts it in slot p % entries, and a refill in any way of its set.
+  function automatic void ic_may_hold(input logic [31:0] pc, input logic [31:0] w);
+    longint slot;
+    bit seen;
+    ic_words[pc].push_back(w | 32'h3);
+    for (int k = 0; k < icache_ways_p; k++) begin
+      slot = pc % (icache_entries_p / icache_ways_p) + k * (icache_entries_p / icache_ways_p);
+      seen = 0;
+      foreach (ic_slot_pcs[slot][i]) if (ic_slot_pcs[slot][i] == pc) seen = 1;
+      if (!seen) ic_slot_pcs[slot].push_back(pc);
+    end
+  endfunction
+  function automatic bit ic_holds(input logic [31:0] pc, input logic [31:0] w);
+    if (ic_words.exists(pc)) foreach (ic_words[pc][i]) if (w === ic_words[pc][i]) return 1;
+    return 0;
+  endfunction
+  final if ($test$plusargs("cov")) $display("[ICREAD] %0d icache loads checked", ic_loads);
+
   // events
   longint ev_t [$];
   int ev_kind [$];
@@ -438,6 +480,29 @@ module tile_tb
         r = link_lo[d].rev.data;
         host_rsp_cnt <= host_rsp_cnt + 1;
         if (trace) $display("[HRSP] c=%0d type=%0d data=%h", cyc - t_unfreeze, r.pkt_type, r.data);
+        if (host_ic_kind.size() == 0) $display("[ICREAD] error: a response to no request");
+        else begin
+          ic_load_e kind;
+          logic [31:0] a, exp;
+          bit ok;
+          kind = host_ic_kind.pop_front(); a = host_ic_a.pop_front(); exp = host_ic_exp.pop_front();
+          ok = 1;
+          case (kind)
+            e_ic_exact: ok = (r.data === exp);
+            e_ic_pc:    ok = (r.data === '0) || !ic_words.exists(a) || ic_holds(a, r.data);
+            e_ic_slot:  if (ic_slot_pcs.exists(a)) begin
+                          ok = 0;
+                          foreach (ic_slot_pcs[a][i]) if (ic_holds(ic_slot_pcs[a][i], r.data)) ok = 1;
+                        end
+            e_ic_slot_pc: if (ic_slot_pcs.exists(a)) begin
+                          ok = 0;
+                          foreach (ic_slot_pcs[a][i]) if (r.data === {ic_slot_pcs[a][i][29:0], 2'b00}) ok = 1;
+                        end
+            default: ;
+          endcase
+          if (!ok) $display("[ICREAD] error: kind %0d at %h returned %h (readback expects %h)", kind, a, r.data, exp);
+          if (kind != e_ic_none) ic_loads <= ic_loads + 1;
+        end
       end
     end
     if (finished && pend_pkt.size() == 0 && !rv_r) begin
@@ -463,9 +528,11 @@ module tile_tb
     p.x_cord = my_gx;
     host_q.push_back(p);
     host_req_cnt++;
+    if (ic_load_kind(epa) == e_ic_pc) ic_may_hold(epa[0+:pc_width_lp], data);
+    host_ic_kind.push_back(e_ic_none); host_ic_a.push_back('0); host_ic_exp.push_back('0);
   endtask
 
-  task automatic host_load(input [addr_width_p-1:0] epa);
+  task automatic host_load(input [addr_width_p-1:0] epa, input bit readback = 0, input logic [31:0] exp = '0);
     bsg_manycore_packet_s p;
     p = '0;
     p.addr = epa;
@@ -476,6 +543,9 @@ module tile_tb
     p.x_cord = my_gx;
     host_q.push_back(p);
     host_req_cnt++;
+    host_ic_kind.push_back(readback ? e_ic_exact : ic_load_kind(epa));
+    host_ic_a.push_back((ic_load_kind(epa) == e_ic_pc) ? 32'(epa[0+:pc_width_lp]) : 32'(epa[0+:lg_ic_entries_lp]));
+    host_ic_exp.push_back(exp);
   endtask
 
   // The test sequence runs on the falling edge: it reads what the clocked process left and
@@ -563,12 +633,17 @@ module tile_tb
       xl_eva = 32'h8000_0000 + 4*i;
       @(negedge clk);
       mem[mkey(xl_y, xl_x, xl_epa)] = prog[i];
+      ic_may_hold(i, prog[i]);
     end
     for (int i = 0; i < nprog2; i++) begin
       xl_eva = 32'h8000_0000 + prog2_base + 4*i;
       @(negedge clk);
       mem[mkey(xl_y, xl_x, xl_epa)] = prog2[i];
+      ic_may_hold(prog2_base/4 + i, prog2[i]);
     end
+    // a refill brings the whole last block of an image: the words past its end read 0
+    for (int i = nprog; i % icache_block_size_in_words_p != 0; i++) ic_may_hold(i, 32'h0);
+    for (int i = prog2_base/4 + nprog2; nprog2 != 0 && i % icache_block_size_in_words_p != 0; i++) ic_may_hold(i, 32'h0);
     for (int i = 0; i < ndram; i++) begin
       xl_eva = dram_base + 4*i;
       @(negedge clk);
@@ -590,6 +665,21 @@ module tile_tb
     if (icache_words >= 0 && !$test$plusargs("noinval"))
       for (int i = nload; i < icache_entries_p; i++)
         host_store((1 << pc_width_lp) | (((1 << icache_tag_width_p) - 1) << `BSG_SAFE_CLOG2(icache_entries_p)) | i, 32'h0);
+    if ($test$plusargs("readback")) begin
+      // by PC, and by slot through the window: the word and its PC
+      for (int i = 0; i < nload; i++) begin
+        host_load((1 << pc_width_lp) | i, 1, ((i < nprog) ? prog[i] : 32'h0000_0013) | 32'h3);
+        host_load(ic_window_lp | i, 1, ((i < nprog) ? prog[i] : 32'h0000_0013) | 32'h3);
+        host_load(ic_window_lp | icache_entries_p | i, 1, i << 2);
+      end
+      // the lines given another tag above: a miss by PC
+      if (icache_words >= 0 && !$test$plusargs("noinval"))
+        for (int i = nload; i < icache_entries_p; i++) begin
+          host_load((1 << pc_width_lp) | i, 1, 32'h0);
+          host_load(ic_window_lp | i, 1, 32'h3);
+          host_load(ic_window_lp | icache_entries_p | i, 1, ((((1 << icache_tag_width_p) - 1) << lg_ic_entries_lp) | i) << 2);
+        end
+    end
     for (int i = 0; i < ndmem; i++)
       host_store(i, dmem_img[i]);
     if (pc_init >= 0) host_store('h8003, pc_init);

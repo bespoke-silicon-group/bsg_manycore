@@ -19,6 +19,15 @@
  *  initialization only. A refill goes to the way named by a 7-bit LFSR that
  *  advances once per refill; its period, 127, is prime, so blocks that fit in
  *  a set cannot lock into evicting each other.
+ *
+ *  The network can read the icache as well as write it. A read returns the
+ *  word at a PC as it was written, with bits [1:0] = 2'b11, or 0 if no way
+ *  holds that block; or, by slot (the PC bits below the tag), the word in a
+ *  slot or its PC. A slot names a way the way a network write does: the slot
+ *  bits above the set index, which a write of that PC takes from its tag. A
+ *  read takes the RAM for a cycle and replaces the line at the RAM output, so
+ *  the line of pc_r is read again before the core uses it; reread_o asks the
+ *  core to stall until then.
  */
 
 `include "bsg_vanilla_defines.svh"
@@ -46,9 +55,15 @@ module icache
     , input read_pc_plus4_i
 
     // icache write
-    , input [pc_width_lp-1:0] w_pc_i
+    , input [pc_width_lp-1:0] w_pc_i // also the PC of a network read
     , input [RV32_instr_width_gp-1:0] w_instr_i
     , input w_refill_i // the write is a refill after a miss, not a network write
+
+    // icache read (by network): what net_read_kind_i asks for at w_pc_i, the next cycle
+    , input net_read_i
+    , input icache_read_e net_read_kind_i
+    , output [RV32_instr_width_gp-1:0] net_data_o
+    , output reread_o
 
     // icache read (by processor)
     , input [pc_width_lp-1:0] pc_i
@@ -136,10 +151,6 @@ module icache
       ,.data_o(icache_data_lo)
     );
   end
-
-  assign icache_addr_li = w_i
-    ? w_addr
-    : pc_i[icache_block_offset_width_lp+:icache_addr_width_lp];
 
 
   //  Pre-compute the lower part of the jump address for JAL and BRANCH
@@ -275,12 +286,37 @@ module icache
   assign icache_flush_r_o = icache_flush_r;
 
 
+  // The RAM output holds the line of pc_r, except after a network read. Read
+  // that line again at the first cycle the RAM is not written, unless the core
+  // reads a new pc_r itself.
+  logic reread_r;
+  always_ff @ (posedge clk_i) begin
+    if (reset_i) begin
+      reread_r <= 1'b0;
+    end
+    else if (net_read_i) begin
+      reread_r <= 1'b1;
+    end
+    else if (~w_i) begin
+      reread_r <= 1'b0;
+    end
+  end
+
+  assign reread_o = reread_r;
+
+  assign icache_addr_li = (w_i | net_read_i)
+    ? w_addr
+    : (v_i
+      ? pc_i[icache_block_offset_width_lp+:icache_addr_width_lp]
+      : pc_r[icache_block_offset_width_lp+:icache_addr_width_lp]);
+
+
   // Energy-saving logic
   // - Don't read the icache if the current pc is not at the last word of the block, and 
   //   there is a hint from the next-pc logic that it is reading pc+4 next (no branch or jump).
   assign v_li = w_i
     ? write_en_icache
-    : (v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i));
+    : (net_read_i | reread_r | (v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i)));
 
 
   // Tag compare and way select: each way picks its word while its tag is
@@ -403,6 +439,73 @@ module icache
   assign branch_predicted_taken_o = lower_sign_out;
 
 
+  // Network read of net_pc_r: a PC, or through the window a slot. The PC bits
+  // below the stored tag (the set and the offset) pick the word in each way.
+  // A read by PC takes the way whose tag matches, if any; a read by slot takes
+  // the way the slot bits above the set index name. The word there belongs to
+  // the PC made of that way's tag and the set and offset. The pre-computation
+  // replaced a branch/JAL immediate with the low bits of the target; subtract
+  // the low bits of that PC to get the word as it was written.
+  logic [pc_width_lp-1:0] net_pc_r;
+  icache_read_e net_kind_r;
+  always_ff @ (posedge clk_i) begin
+    if (net_read_i) begin
+      net_pc_r <= w_pc_i;
+      net_kind_r <= net_read_kind_i;
+    end
+  end
+
+  localparam net_low_width_lp = icache_addr_width_lp + icache_block_offset_width_lp;
+
+  logic [icache_ways_p-1:0] net_way_hit;
+  for (genvar i = 0; i < icache_ways_p; i++) begin: net_lookup
+    assign net_way_hit[i] = icache_data_lo[i].tag == net_pc_r[net_low_width_lp+:icache_stored_tag_width_lp];
+  end
+  wire net_hit = |net_way_hit;
+
+  icache_format_s net_line;
+  if (icache_ways_p == 1) begin: net_dm
+    assign net_line = icache_data_lo[0];
+  end
+  else begin: net_sa
+    wire [icache_ways_p-1:0] net_way = (net_kind_r == e_icache_read_pc)
+      ? net_way_hit
+      : (icache_ways_p'(1) << net_pc_r[net_low_width_lp+:lg_icache_ways_lp]);
+    always_comb begin
+      net_line = '0;
+      for (integer i = 0; i < icache_ways_p; i++) begin
+        if (net_way[i]) begin
+          net_line = icache_data_lo[i];
+        end
+      end
+    end
+  end
+
+  wire [pc_width_lp-1:0] net_slot_pc = {net_line.tag, net_pc_r[0+:net_low_width_lp]};
+
+  icache_instr_s net_word;
+  assign net_word = net_line.instr[net_pc_r[0+:icache_block_offset_width_lp]];
+
+  instruction_s net_instr;
+  assign net_instr = {net_word.instr31to2, 2'b11};
+
+  wire [branch_pc_low_width_lp-1:0] net_branch_imm = `RV32_Bimm_13extract(net_instr) - branch_pc_low_width_lp'({net_slot_pc, 2'b0});
+  wire [jal_pc_low_width_lp-1:0] net_jal_imm = `RV32_Jimm_21extract(net_instr) - jal_pc_low_width_lp'({net_slot_pc, 2'b0});
+
+  instruction_s net_written;
+  assign net_written = (net_instr.op ==? `RV32_BRANCH)
+    ? `RV32_Bimm_12inject1(net_instr, net_branch_imm)
+    : ((net_instr.op ==? `RV32_JAL_OP)
+      ? `RV32_Jimm_20inject1(net_instr, net_jal_imm)
+      : net_instr);
+
+  assign net_data_o = (net_kind_r == e_icache_read_slot_pc)
+    ? RV32_instr_width_gp'({net_slot_pc, 2'b00})
+    : (((net_kind_r == e_icache_read_pc) & ~net_hit)
+      ? '0
+      : net_written);
+
+
   // synopsys translate_off
   initial begin
     assert (`BSG_IS_POW2(icache_ways_p))
@@ -427,6 +530,13 @@ module icache
     if ((reset_i === 1'b0) & ~w_i & read_since_reset_r) begin
       assert ($countones(hit) <= 1)
         else $error("[BSG_ERROR][ICACHE] pc=%h hits in more than one way (%b).", {pc_r, 2'b00}, hit);
+    end
+  end
+
+  always_ff @ (negedge clk_i) begin
+    if (network_reset_i === 1'b0) begin
+      assert (~(net_read_i & (v_i | w_i)))
+        else $error("[BSG_ERROR][ICACHE] a network read must have the RAM to itself.");
     end
   end
   // synopsys translate_on

@@ -172,9 +172,12 @@ module bsg_manycore_proc_vanilla
   logic remote_dmem_yumi_li;
 
   logic icache_v_lo;
+  logic icache_w_lo;
+  icache_read_e icache_read_lo;
   logic [pc_width_lp-1:0] icache_pc_lo;
   logic [data_width_p-1:0] icache_instr_lo;
   logic icache_yumi_li;
+  logic [data_width_p-1:0] icache_instr_li;
 
   logic freeze;
   logic [x_subcord_width_lp-1:0] tgo_x;
@@ -221,9 +224,12 @@ module bsg_manycore_proc_vanilla
     ,.remote_dmem_yumi_i(remote_dmem_yumi_li)
 
     ,.icache_v_o(icache_v_lo)
+    ,.icache_w_o(icache_w_lo)
+    ,.icache_read_o(icache_read_lo)
     ,.icache_pc_o(icache_pc_lo)
     ,.icache_instr_o(icache_instr_lo)
     ,.icache_yumi_i(icache_yumi_li)
+    ,.icache_instr_i(icache_instr_li)
 
     ,.freeze_o(freeze)
     ,.tgo_x_o(tgo_x)
@@ -365,9 +371,12 @@ module bsg_manycore_proc_vanilla
     ,.remote_req_credit_i(remote_req_credit)
 
     ,.icache_v_i(icache_v_lo)
+    ,.icache_w_i(icache_w_lo)
+    ,.icache_read_i(icache_read_lo)
     ,.icache_pc_i(icache_pc_lo)
     ,.icache_instr_i(icache_instr_lo)
     ,.icache_yumi_o(icache_yumi_li)
+    ,.icache_instr_o(icache_instr_li)
 
     ,.ifetch_v_i(ifetch_v_lo)
     ,.ifetch_instr_i(ifetch_instr_lo)
