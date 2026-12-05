@@ -1891,16 +1891,40 @@ module vanilla_core
 
 
   // MEM -> FLW_WB
+  // FLW_WB and FPU2 write each valid result in the current cycle.
+  // A forced response that finds either using the port is accepted into
+  // FLW_WB and written next cycle. Holding the older result instead could
+  // let a younger FLW to the same register write first and be overwritten.
+  // A buffered response clears its scoreboard entry when written.
+  wire flw_resp_to_flw_wb = float_remote_load_resp_force_i & (flw_wb_ctrl_r.valid | fpu_float_v_lo);
+
   always_comb begin
-    flw_wb_ctrl_en = ~stall_all;
-    flw_wb_data_en = ~stall_all;
-    flw_wb_ctrl_n = '{
-      valid: mem_ctrl_r.write_frd,
-      rd_addr: mem_ctrl_r.rd_addr
-    };
-    flw_wb_data_n = '{
-      rf_data: local_load_data_r
-    };
+    // Update control even during stalls: a held MEM supplies a bubble
+    // unless a forced response is being captured.
+    flw_wb_ctrl_en = 1'b1;
+    if (flw_resp_to_flw_wb) begin
+      flw_wb_ctrl_n = '{
+        valid: 1'b1,
+        clear_sb: 1'b1,
+        rd_addr: float_remote_load_resp_rd_i
+      };
+      flw_wb_data_n = '{
+        rf_data: float_remote_load_resp_data_i
+      };
+      flw_wb_data_en = 1'b1;
+    end
+    else begin
+      // the DMEM FLW that leaves MEM, or nothing while MEM is held
+      flw_wb_ctrl_n = '{
+        valid: mem_ctrl_r.write_frd & ~stall_all,
+        clear_sb: 1'b0,
+        rd_addr: mem_ctrl_r.rd_addr
+      };
+      flw_wb_data_n = '{
+        rf_data: local_load_data_r
+      };
+      flw_wb_data_en = mem_ctrl_r.write_frd & ~stall_all;
+    end
   end
 
   
@@ -1908,9 +1932,10 @@ module vanilla_core
   // fcsr exception handling
   // float scoreboard clear logic
   always_comb begin
-    stall_remote_flw_wb = 1'b0;
-
-    float_remote_load_resp_yumi_o = 1'b0;
+    // While a response waits in FLW_WB, nothing else may reach the port in the next cycle:
+    // a DMEM FLW in MEM (it would need FLW_WB) and an op in FPU1 (it would reach FPU2) wait.
+    stall_remote_flw_wb = flw_resp_to_flw_wb & (mem_ctrl_r.write_frd | fpu1_v_r);
+    float_remote_load_resp_yumi_o = flw_resp_to_flw_wb;
     fdiv_fsqrt_yumi_li = 1'b0;
 
     float_rf_wen = 1'b0;
@@ -1923,24 +1948,14 @@ module vanilla_core
 
     fcsr_fflags_v_li[1] = 1'b0;
     fcsr_fflags_li[1] = fpu_float_fflags_lo;
-    
 
-    if (float_remote_load_resp_force_i) begin
-      select_remote_flw = 1'b1;
-      float_rf_wen = 1'b1;
-      float_rf_waddr = float_remote_load_resp_rd_i;
-      float_rf_wdata = flw_recoded_data;
-      float_remote_load_resp_yumi_o = 1'b1;
-      stall_remote_flw_wb = flw_wb_ctrl_r.valid | fpu_float_v_lo;
-
-      float_sb_clear = 1'b1;
-      float_sb_clear_id = float_remote_load_resp_rd_i;
-    end
-    else if (flw_wb_ctrl_r.valid) begin
-      select_remote_flw = 1'b0;
+    if (flw_wb_ctrl_r.valid) begin
+      // a DMEM FLW, or a response that waited here for one cycle
       float_rf_wen = 1'b1;
       float_rf_waddr = flw_wb_ctrl_r.rd_addr;
-      float_rf_wdata = flw_recoded_data; 
+      float_rf_wdata = flw_recoded_data;
+      float_sb_clear = flw_wb_ctrl_r.clear_sb;
+      float_sb_clear_id = flw_wb_ctrl_r.rd_addr;
     end
     else if (fpu_float_v_lo) begin
       float_rf_wen = 1'b1;
@@ -1949,35 +1964,41 @@ module vanilla_core
       fcsr_fflags_v_li[1] = 1'b1;
       fcsr_fflags_li[1] = fpu_float_fflags_lo;
     end
-    else begin
-      if (fdiv_fsqrt_v_lo) begin
-        fdiv_fsqrt_yumi_li = 1'b1;
-        float_rf_wen = 1'b1;
-        float_rf_waddr = fdiv_fsqrt_rd_lo;
-        float_rf_wdata = fdiv_fsqrt_result_lo;
-
-        float_sb_clear = 1'b1;
-        float_sb_clear_id = fdiv_fsqrt_rd_lo;
-
-        fcsr_fflags_v_li[1] = 1'b1;
-        fcsr_fflags_li[1] = fdiv_fsqrt_fflags_lo;
-      end
-      else if (float_remote_load_resp_v_i) begin
-        select_remote_flw = 1'b1;
-        float_rf_wen = 1'b1;
-        float_rf_waddr = float_remote_load_resp_rd_i;
-        float_rf_wdata = flw_recoded_data;
-        float_remote_load_resp_yumi_o = 1'b1;
-
-        float_sb_clear = 1'b1;
-        float_sb_clear_id = float_remote_load_resp_rd_i;
-      end
+    else if (float_remote_load_resp_force_i) begin
+      // the port is free: a forced response is written now, ahead of FDIV, which can wait
+      select_remote_flw = 1'b1;
+      float_rf_wen = 1'b1;
+      float_rf_waddr = float_remote_load_resp_rd_i;
+      float_rf_wdata = flw_recoded_data;
+      float_remote_load_resp_yumi_o = 1'b1;
+      float_sb_clear = 1'b1;
+      float_sb_clear_id = float_remote_load_resp_rd_i;
+    end
+    else if (fdiv_fsqrt_v_lo) begin
+      fdiv_fsqrt_yumi_li = 1'b1;
+      float_rf_wen = 1'b1;
+      float_rf_waddr = fdiv_fsqrt_rd_lo;
+      float_rf_wdata = fdiv_fsqrt_result_lo;
+      float_sb_clear = 1'b1;
+      float_sb_clear_id = fdiv_fsqrt_rd_lo;
+      fcsr_fflags_v_li[1] = 1'b1;
+      fcsr_fflags_li[1] = fdiv_fsqrt_fflags_lo;
+    end
+    else if (float_remote_load_resp_v_i) begin
+      select_remote_flw = 1'b1;
+      float_rf_wen = 1'b1;
+      float_rf_waddr = float_remote_load_resp_rd_i;
+      float_rf_wdata = flw_recoded_data;
+      float_remote_load_resp_yumi_o = 1'b1;
+      float_sb_clear = 1'b1;
+      float_sb_clear_id = float_remote_load_resp_rd_i;
     end
   end
 
   // fpu_float stall control
   assign stall_fpu1_li = stall_all;
-  assign stall_fpu2_li = stall_remote_flw_wb;
+  // FPU2 drains every cycle; a held FPU1 supplies a bubble.
+  assign stall_fpu2_li = 1'b0;
 
 
 
@@ -1996,6 +2017,8 @@ module vanilla_core
       end
 
       assert(~id_r.decode.unsupported) else $error("Unsupported instruction: %8x", id_r.instruction);
+
+      assert(~(flw_wb_ctrl_r.valid & fpu_float_v_lo)) else $error("FLW_WB and FPU2 both have a result for the FP write port.");
     end
   end
   // synopsys translate_on
