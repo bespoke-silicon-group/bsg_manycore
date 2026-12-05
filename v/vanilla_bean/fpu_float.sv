@@ -112,7 +112,8 @@ module fpu_float
  
     ,.stall_fpu2_i(stall_fpu2_i)    
 
-    ,.fma1_v_i(fma1_v_lo)
+    // FPU2 takes a bubble while FPU1 is held, so an op held in FPU1 is not written twice.
+    ,.fma1_v_i(fma1_v_lo & ~stall_fpu1_i)
     ,.fma1_rm_i(fma1_rm_lo)
 
     ,.invalidExc_i(invalidExc)
@@ -191,8 +192,8 @@ module fpu_float
       end
 
       if (~stall_fpu2_i) begin
-        aux_v_r[1] <= aux_v_r[0];
-        if (aux_v_r[0]) begin
+        aux_v_r[1] <= aux_v_r[0] & ~stall_fpu1_i;
+        if (aux_v_r[0] & ~stall_fpu1_i) begin
           aux_result_r[1] <= aux_result_r[0];
           aux_fflags_r[1] <= aux_fflags_r[0];
         end
