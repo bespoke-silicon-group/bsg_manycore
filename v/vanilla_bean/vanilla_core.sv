@@ -1824,6 +1824,11 @@ module vanilla_core
   // What MEM (or the IMUL in FPU1) has for WB. A DMEM FLW in MEM goes to FLW_WB, not WB, so
   // a forced integer response does not have to wait for it.
   wire mem_result_valid = imul_v_lo | mem_ctrl_r.write_rd;
+
+  // While the pipeline is held, MEM's result stays in MEM: WB takes it once, when it moves on,
+  // and is free in the meantime for an integer response or an IDIV result. (stall_remote_ld_wb
+  // is left out: it is 0 wherever this is used.)
+  wire mem_to_wb_ok = ~(stall_icache_store | stall_ifetch_wait | stall_remote_flw_wb);
  
  
   // MEM -> WB
@@ -1850,12 +1855,12 @@ module vanilla_core
       wb_ctrl_n.icache_miss = 1'b1;
     end
     else begin
-      if (imul_v_lo) begin
+      if (imul_v_lo & mem_to_wb_ok) begin
         wb_ctrl_n.write_rd = 1'b1;
         wb_ctrl_n.rd_addr = imul_rd_lo;
         wb_data_n.rf_data = imul_result_lo;
       end
-      else if (mem_ctrl_r.write_rd) begin
+      else if (mem_ctrl_r.write_rd & mem_to_wb_ok) begin
         wb_ctrl_n.write_rd = 1'b1;
         wb_ctrl_n.rd_addr = mem_ctrl_r.rd_addr;
         wb_data_n.rf_data = mem_ctrl_r.local_load
