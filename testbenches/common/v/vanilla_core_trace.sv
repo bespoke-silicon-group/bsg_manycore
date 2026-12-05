@@ -26,6 +26,7 @@ module vanilla_core_trace
     , input stall_remote_flw_wb
 
     , input exe_signals_s exe_r
+    , input id_fp_signals_s id_fp
 
     , input [pc_width_lp-1:0] pc_n
 
@@ -108,6 +109,20 @@ module vanilla_core_trace
   mem_debug_s mem_debug;
   wb_debug_s wb_debug;
 
+  // The instruction that writes the FP regfile. With dual issue, it can be a second
+  // instruction, which is in FP_EXE while exe_r.instruction is in EXE.
+  typedef struct packed
+  {
+    logic [RV32_reg_data_width_gp-1:0] pc;
+    logic [RV32_instr_width_gp-1:0] instr;
+  } fp_debug_s;
+
+  logic [RV32_instr_width_gp-1:0] fp_exe_instr_r;
+  fp_debug_s exe_fp_debug, mem_fp_debug, wb_fp_debug;
+
+  assign exe_fp_debug.pc = exe_r.dual ? exe_r.pc_plus4 : (exe_r.pc_plus4 - 'd4);
+  assign exe_fp_debug.instr = exe_r.dual ? fp_exe_instr_r : exe_r.instruction;
+
   // EXE
   assign exe_debug.pc = exe_r.pc_plus4 - 'd4;
   assign exe_debug.instr = exe_r.instruction;
@@ -130,9 +145,15 @@ module vanilla_core_trace
     if (reset_i) begin
       mem_debug <= '0;
       wb_debug <= '0;
+      mem_fp_debug <= '0;
+      wb_fp_debug <= '0;
     end
     else begin
       if (~stall_all) begin
+        fp_exe_instr_r <= id_fp.instruction;
+        mem_fp_debug <= exe_fp_debug;
+        wb_fp_debug <= mem_fp_debug;
+
         mem_debug <= '{
           pc: exe_debug.pc,
           instr: exe_debug.instr,
@@ -225,7 +246,7 @@ module vanilla_core_trace
           // FP PC INSTR
           fp_pc_instr = ((wb_debug.pc == 32'hfffffffc) | ~float_rf_wen)
             ? "FP_BUBBLE        "
-            : $sformatf("%08x %08x", wb_debug.pc, wb_debug.instr);
+            : $sformatf("%08x %08x", wb_fp_debug.pc, wb_fp_debug.instr);
 
           // STALL_REASON
           if (stall_ifetch_wait)

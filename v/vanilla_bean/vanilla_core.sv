@@ -43,6 +43,9 @@ module vanilla_core
     , data_mask_width_lp=(data_width_p>>3)
 
     , parameter debug_p=0
+
+    // Issue an FP instruction together with the integer instruction before it (dual_issue_pair.sv).
+    , parameter dual_issue_p=`BSG_VANILLA_DUAL_ISSUE
   )
   (
     input clk_i
@@ -164,12 +167,21 @@ module vanilla_core
 
   logic [pc_width_lp-1:0] jalr_prediction; 
   logic [pc_width_lp-1:0] pred_or_jump_addr; 
- 
+
+  // Dual issue: 'instruction' and 'next_instruction' go into ID together.
+  logic dual_en;
+  logic dual;
+  // The first of the two instructions in ID has left; the FP instruction is still there.
+  logic id_first_done_r;
+  // It leaves now, by itself.
+  logic id_first_only;
+  instruction_s next_instruction;
  
   icache #(
     .icache_tag_width_p(icache_tag_width_p)
     ,.icache_entries_p(icache_entries_p)
     ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+    ,.dual_issue_p(dual_issue_p)
   ) icache0 (
     .clk_i(clk_i)
     ,.network_reset_i(network_reset_i)
@@ -187,6 +199,9 @@ module vanilla_core
     ,.jalr_prediction_i(jalr_prediction)
 
     ,.instr_o(instruction)
+    ,.dual_en_i(dual_en)
+    ,.dual_o(dual)
+    ,.next_instr_o(next_instruction)
     ,.pred_or_jump_addr_o(pred_or_jump_addr)
     ,.pc_r_o(pc_r)
     ,.icache_miss_o(icache_miss)
@@ -195,6 +210,7 @@ module vanilla_core
   );
 
   wire [pc_width_lp-1:0] pc_plus4 = pc_r + 1'b1;
+  wire [pc_width_lp-1:0] pc_plus8 = pc_r + pc_width_lp'(2);
 
   // ifetch counter
   logic [lg_icache_block_size_in_words_lp-1:0] ifetch_count_r;
@@ -212,7 +228,8 @@ module vanilla_core
   // debug pc
   // synopsys translate_off
   wire [data_width_p-1:0] if_pc = {{(data_width_p-pc_width_lp-2){1'b0}}, pc_r, 2'b00};
-  wire [data_width_p-1:0] id_pc = (id_r.pc_plus4 - 'd4);
+  // (of two instructions in ID, the first one; the second one after the first has left)
+  wire [data_width_p-1:0] id_pc = (id_r.pc_plus4 - 'd4) + {id_first_done_r, 2'b00};
   wire [data_width_p-1:0] exe_pc = (exe_r.pc_plus4 - 'd4);
   // synopsys translate_on
 
@@ -226,6 +243,31 @@ module vanilla_core
     ,.decode_o(decode)
     ,.fp_decode_o(fp_decode)
   ); 
+
+  // Dual issue: the FP side of the pipeline takes the next instruction, when that one is
+  // issued together with this one. Otherwise it takes this one, as the integer side does.
+  decode_s next_decode;
+  fp_decode_s next_fp_decode;
+
+  cl_decode decode1 (
+    .instruction_i(next_instruction)
+    ,.decode_o(next_decode)
+    ,.fp_decode_o(next_fp_decode)
+  );
+
+  id_fp_signals_s if_fp;
+  fp_decode_s if_fp_decode;
+
+  always_comb begin
+    if (dual) begin
+      if_fp = '{instruction: next_instruction, decode: next_decode};
+      if_fp_decode = next_fp_decode;
+    end
+    else begin
+      if_fp = '{instruction: instruction, decode: decode};
+      if_fp_decode = fp_decode;
+    end
+  end
 
 
   //////////////////////////////
@@ -243,6 +285,16 @@ module vanilla_core
     ,.data_i(id_n)
     ,.data_o(id_r)
   );
+
+  // The instruction on the FP side of ID. Without dual issue, it is always id_r.instruction.
+  id_fp_signals_s id_fp;
+
+  if (dual_issue_p) begin: fp_dual
+    assign id_fp = id_r.fp;
+  end
+  else begin: fp_single
+    assign id_fp = '{instruction: id_r.instruction, decode: id_r.decode};
+  end
   
   // int regfile
   //
@@ -328,7 +380,7 @@ module vanilla_core
     ,.w_data_i(float_rf_wdata)
 
     ,.r_v_i(float_rf_read)
-    ,.r_addr_i({instruction[31:27], instruction.rs2, instruction.rs1})
+    ,.r_addr_i({if_fp.instruction[31:27], if_fp.instruction.rs2, if_fp.instruction.rs1})
     ,.r_data_o(float_rf_rdata)
   );
 
@@ -350,11 +402,11 @@ module vanilla_core
     .clk_i(clk_i)
     ,.reset_i(reset_i)
   
-    ,.src_id_i({id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1})
-    ,.dest_id_i(id_r.instruction.rd)
+    ,.src_id_i({id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1})
+    ,.dest_id_i(id_fp.instruction.rd)
 
-    ,.op_reads_rf_i({id_r.decode.read_frs3, id_r.decode.read_frs2, id_r.decode.read_frs1})
-    ,.op_writes_rf_i(id_r.decode.write_frd)
+    ,.op_reads_rf_i({id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1})
+    ,.op_writes_rf_i(id_fp.decode.write_frd)
 
     ,.score_i(float_sb_score)
     ,.score_id_i(float_sb_score_id)
@@ -795,7 +847,8 @@ module vanilla_core
       npc_n = exe_r.pred_or_jump_addr[2+:pc_width_lp];
     end
     else begin
-      npc_n = exe_r.pc_plus4[2+:pc_width_lp];
+      // with dual issue, the instruction after the one in FP_EXE
+      npc_n = exe_r.pc_plus4[2+:pc_width_lp] + exe_r.dual;
     end
   end
 
@@ -1143,20 +1196,33 @@ module vanilla_core
   // FP_WB stall signals
   logic stall_remote_flw_wb;
 
-  wire stall_id = stall_depend_long_op
-    | stall_depend_local_load
+  // What holds the instruction on the FP side of ID, and what holds the one on the integer
+  // side. Without dual issue they are the same instruction.
+  logic stall_depend_long_op_int, stall_depend_long_op_fp;
+  logic stall_depend_local_load_int, stall_depend_local_load_fp;
+  logic stall_bypass_int, stall_bypass_fp;
+
+  wire stall_id_fp = stall_depend_long_op_fp
+    | stall_depend_local_load_fp
+    | stall_bypass_fp
+    | stall_fdiv_busy;
+
+  wire stall_id_int = stall_depend_long_op_int
+    | stall_depend_local_load_int
     | stall_depend_imul
-    | stall_bypass
+    | stall_bypass_int
     | stall_lr_aq
     | stall_fence
     | stall_amo_aq
     | stall_amo_rl
     | stall_remote_req
     | stall_remote_credit
-    | stall_fdiv_busy
     | stall_idiv_busy
     | stall_fcsr
     | stall_barrier;
+
+  // ID keeps what it has. Of two instructions, the first one may be gone already.
+  wire stall_id = (stall_id_int & ~id_first_done_r) | stall_id_fp;
 
   wire stall_all = stall_icache_store
     | stall_remote_ld_wb
@@ -1173,6 +1239,9 @@ module vanilla_core
 
   // ID stage is not stalled and not flushed.
   wire id_issue = ~stall_id & ~stall_all & ~flush;
+  // The integer side of ID sends its instruction to EXE. Of two instructions, the first one
+  // can leave before the FP side sends the second.
+  wire id_issue_int = ~id_first_done_r & (~stall_id | id_first_only) & ~stall_all & ~flush;
 
 
   // Next PC logic
@@ -1211,7 +1280,7 @@ module vanilla_core
     end
     else begin
       icache_read_pc_plus4_li = 1'b1;
-      pc_n = pc_plus4;
+      pc_n = dual ? pc_plus8 : pc_plus4;
     end
   end
   
@@ -1280,7 +1349,9 @@ module vanilla_core
       pred_or_jump_addr: {{(data_width_p-pc_width_lp-2){1'b0}}, pred_or_jump_addr, 2'b0},
       instruction: instruction,
       decode: decode,
-      fp_decode: fp_decode,
+      dual: dual,
+      fp: if_fp,
+      fp_decode: if_fp_decode,
       icache_miss: 1'b0,
       valid: 1'b1,
       branch_predicted_taken:  icache_branch_predicted_taken_lo
@@ -1309,6 +1380,8 @@ module vanilla_core
           pred_or_jump_addr: '0,
           instruction: '0,
           decode: '0,
+          dual: 1'b0,
+          fp: '0,
           fp_decode: '0,
           icache_miss: 1'b1,
           valid: 1'b0,
@@ -1327,15 +1400,17 @@ module vanilla_core
   wire rf_read_en = ~(stall_id | stall_all);
   assign int_rf_read[0] = id_n.decode.read_rs1 & rf_read_en;
   assign int_rf_read[1] = id_n.decode.read_rs2 & rf_read_en;
-  assign float_rf_read[0] = id_n.decode.read_frs1 & rf_read_en;
-  assign float_rf_read[1] = id_n.decode.read_frs2 & rf_read_en;
-  assign float_rf_read[2] = id_n.decode.read_frs3 & rf_read_en;
+  assign float_rf_read[0] = id_n.fp.decode.read_frs1 & rf_read_en;
+  assign float_rf_read[1] = id_n.fp.decode.read_frs2 & rf_read_en;
+  assign float_rf_read[2] = id_n.fp.decode.read_frs3 & rf_read_en;
 
   // helpful control signals;
   wire [reg_addr_width_lp-1:0] id_rs1 = id_r.instruction.rs1;
   wire [reg_addr_width_lp-1:0] id_rs2 = id_r.instruction.rs2;
-  wire [reg_addr_width_lp-1:0] id_rs3 = id_r.instruction[31:27];
   wire [reg_addr_width_lp-1:0] id_rd = id_r.instruction.rd;
+  wire [reg_addr_width_lp-1:0] id_frs1 = id_fp.instruction.rs1;
+  wire [reg_addr_width_lp-1:0] id_frs2 = id_fp.instruction.rs2;
+  wire [reg_addr_width_lp-1:0] id_frs3 = id_fp.instruction[31:27];
   wire remote_req_in_exe = lsu_remote_req_v_lo;
   wire local_load_in_exe = lsu_dmem_v_lo & ~lsu_dmem_w_lo;
   wire id_rs1_non_zero = id_rs1 != '0;
@@ -1347,13 +1422,19 @@ module vanilla_core
   wire remote_credit_pending = (out_credits_used_i != '0);
   wire id_rs1_equal_exe_rd = (id_rs1 == exe_r.instruction.rd);
   wire id_rs2_equal_exe_rd = (id_rs2 == exe_r.instruction.rd);
-  wire id_rs3_equal_exe_rd = (id_rs3 == exe_r.instruction.rd);
+  wire id_frs1_equal_exe_rd = (id_frs1 == exe_r.instruction.rd);
+  wire id_frs2_equal_exe_rd = (id_frs2 == exe_r.instruction.rd);
+  wire id_frs3_equal_exe_rd = (id_frs3 == exe_r.instruction.rd);
   wire id_rs1_equal_fp_exe_rd = (id_rs1 == fp_exe_ctrl_r.rd);
   wire id_rs2_equal_fp_exe_rd = (id_rs2 == fp_exe_ctrl_r.rd);
-  wire id_rs3_equal_fp_exe_rd = (id_rs3 == fp_exe_ctrl_r.rd);
+  wire id_frs1_equal_fp_exe_rd = (id_frs1 == fp_exe_ctrl_r.rd);
+  wire id_frs2_equal_fp_exe_rd = (id_frs2 == fp_exe_ctrl_r.rd);
+  wire id_frs3_equal_fp_exe_rd = (id_frs3 == fp_exe_ctrl_r.rd);
   wire id_rs1_equal_mem_rd = (id_rs1 == mem_ctrl_r.rd_addr);
   wire id_rs2_equal_mem_rd = (id_rs2 == mem_ctrl_r.rd_addr);
-  wire id_rs3_equal_mem_rd = (id_rs3 == mem_ctrl_r.rd_addr);
+  wire id_frs1_equal_mem_rd = (id_frs1 == mem_ctrl_r.rd_addr);
+  wire id_frs2_equal_mem_rd = (id_frs2 == mem_ctrl_r.rd_addr);
+  wire id_frs3_equal_mem_rd = (id_frs3 == mem_ctrl_r.rd_addr);
   wire id_rs1_equal_wb_rd = (id_rs1 == wb_ctrl_r.rd_addr);
   wire id_rs2_equal_wb_rd = (id_rs2 == wb_ctrl_r.rd_addr);
 
@@ -1361,19 +1442,23 @@ module vanilla_core
   wire rs1_sb_clear_now = id_r.decode.read_rs1 & (id_rs1 == int_sb_clear_id) & int_sb_clear & id_rs1_non_zero; 
   wire frs2_sb_clear_now = id_r.decode.read_frs2 & (id_rs2 == float_sb_clear_id) & float_sb_clear;
 
-  assign stall_depend_long_op = (int_dependency | float_dependency)
+  assign stall_depend_long_op_int = int_dependency
     | (id_r.decode.is_fp_op
         ? rs1_sb_clear_now
         : frs2_sb_clear_now);
+  assign stall_depend_long_op_fp = float_dependency;
+  assign stall_depend_long_op = stall_depend_long_op_int | stall_depend_long_op_fp;
   
 
   // stall_depend_local_load (lw, flw, lr, lr.aq)
-  assign stall_depend_local_load = local_load_in_exe &
+  assign stall_depend_local_load_int = local_load_in_exe &
     ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_r.decode.write_rd & id_rs1_non_zero)
-    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_r.decode.write_rd & id_rs2_non_zero)
-    |(id_r.decode.read_frs1 & id_rs1_equal_exe_rd & exe_r.decode.write_frd)
-    |(id_r.decode.read_frs2 & id_rs2_equal_exe_rd & exe_r.decode.write_frd)
-    |(id_r.decode.read_frs3 & id_rs3_equal_exe_rd & exe_r.decode.write_frd));
+    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_r.decode.write_rd & id_rs2_non_zero));
+  assign stall_depend_local_load_fp = local_load_in_exe &
+    ((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)
+    |(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)
+    |(id_fp.decode.read_frs3 & id_frs3_equal_exe_rd & exe_r.decode.write_frd));
+  assign stall_depend_local_load = stall_depend_local_load_int | stall_depend_local_load_fp;
 
 
   // stall_depend_imul
@@ -1384,15 +1469,15 @@ module vanilla_core
 
   // stall_bypass
   wire stall_bypass_fp_frs = 
-     (id_r.decode.read_frs1 & id_rs1_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
-    |(id_r.decode.read_frs2 & id_rs2_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
-    |(id_r.decode.read_frs3 & id_rs3_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
-    |(id_r.decode.read_frs1 & (id_rs1 == fpu1_rd_r) & fpu1_v_r)
-    |(id_r.decode.read_frs2 & (id_rs2 == fpu1_rd_r) & fpu1_v_r)
-    |(id_r.decode.read_frs3 & (id_rs3 == fpu1_rd_r) & fpu1_v_r)
-    |(id_r.decode.read_frs1 & id_rs1_equal_mem_rd & mem_ctrl_r.write_frd)
-    |(id_r.decode.read_frs2 & id_rs2_equal_mem_rd & mem_ctrl_r.write_frd)
-    |(id_r.decode.read_frs3 & id_rs3_equal_mem_rd & mem_ctrl_r.write_frd);
+     (id_fp.decode.read_frs1 & id_frs1_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
+    |(id_fp.decode.read_frs2 & id_frs2_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
+    |(id_fp.decode.read_frs3 & id_frs3_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
+    |(id_fp.decode.read_frs1 & (id_frs1 == fpu1_rd_r) & fpu1_v_r)
+    |(id_fp.decode.read_frs2 & (id_frs2 == fpu1_rd_r) & fpu1_v_r)
+    |(id_fp.decode.read_frs3 & (id_frs3 == fpu1_rd_r) & fpu1_v_r)
+    |(id_fp.decode.read_frs1 & id_frs1_equal_mem_rd & mem_ctrl_r.write_frd)
+    |(id_fp.decode.read_frs2 & id_frs2_equal_mem_rd & mem_ctrl_r.write_frd)
+    |(id_fp.decode.read_frs3 & id_frs3_equal_mem_rd & mem_ctrl_r.write_frd);
 
   wire stall_bypass_fp_rs1 = (id_r.decode.read_rs1 & id_rs1_non_zero) &
     ((id_rs1_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_int_op)
@@ -1410,9 +1495,13 @@ module vanilla_core
     |((id_rs2 == flw_wb_ctrl_r.rd_addr) & flw_wb_ctrl_r.valid));
     
 
-  assign stall_bypass = id_r.decode.is_fp_op
-    ? (stall_bypass_fp_frs | stall_bypass_fp_rs1)
+  // With dual issue, the instruction on the FP side can be an FP op while the one on the
+  // integer side is not.
+  assign stall_bypass_fp = id_fp.decode.is_fp_op & stall_bypass_fp_frs;
+  assign stall_bypass_int = id_r.decode.is_fp_op
+    ? stall_bypass_fp_rs1
     : stall_bypass_int_frs2;
+  assign stall_bypass = stall_bypass_fp | stall_bypass_int;
 
   // stall_lr_aq
   assign stall_lr_aq = id_r.decode.is_lr_aq_op & (reserved_r | lsu_reserve_lo) & ~break_reserve;
@@ -1441,7 +1530,7 @@ module vanilla_core
   // Non-DRAM CBOs are no-ops: the LSU sends nothing, so return their issue slot here.
   wire cache_op_restore = exe_r.decode.is_cache_op & ~lsu_remote_req_v_lo & ~stall_all;
   wire id_remote_req_op = (id_r.decode.is_load_op | id_r.decode.is_store_op | id_r.decode.is_amo_op | id_r.decode.is_cache_op | id_r.icache_miss);
-  wire memory_op_issued = id_remote_req_op & id_issue;
+  wire memory_op_issued = id_remote_req_op & id_issue_int;
   wire [lg_fwd_fifo_els_lp-1:0] remote_req_available =
     remote_req_counter_r +
     remote_req_credit_i +
@@ -1504,10 +1593,10 @@ module vanilla_core
 
   // FP_EXE forwarding mux control logic
   //
-  assign select_rs1_to_fp_exe = id_r.decode.read_rs1;
-  assign frs1_forward_v = id_r.decode.read_frs1 & (id_rs1 == float_rf_waddr) & float_rf_wen;
-  assign frs2_forward_v = id_r.decode.read_frs2 & (id_rs2 == float_rf_waddr) & float_rf_wen;
-  assign frs3_forward_v = id_r.decode.read_frs3 & (id_rs3 == float_rf_waddr) & float_rf_wen;
+  assign select_rs1_to_fp_exe = id_fp.decode.read_rs1;
+  assign frs1_forward_v = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_wen;
+  assign frs2_forward_v = id_fp.decode.read_frs2 & (id_frs2 == float_rf_waddr) & float_rf_wen;
+  assign frs3_forward_v = id_fp.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;
 
   // EXE forwarding mux control logic
   // [0] = exe
@@ -1585,6 +1674,33 @@ module vanilla_core
   assign mcsr_mret_called_li = exe_r.decode.is_mret_op & ~stall_all;
   assign mcsr_npc_r_li = npc_r;
   
+  // Dual issue: the trace interrupt is taken after every instruction, so no two are issued
+  // together while it is enabled. A CSR instruction in ID may be enabling it.
+  assign dual_en = ~mie_r.trace & ~id_r.decode.is_csr_op;
+
+  // Dual issue: the first of two instructions does not wait for the second. When only the
+  // FP instruction has to wait, the first one goes to EXE by itself. ID keeps the entry for
+  // the FP instruction, which leaves later like an FP instruction that came alone.
+  if (dual_issue_p) begin: first
+    assign id_first_only = id_r.dual & ~id_first_done_r & ~stall_id_int & stall_id_fp;
+
+    always_ff @ (posedge clk_i) begin
+      if (reset_i) begin
+        id_first_done_r <= 1'b0;
+      end
+      else if (id_en) begin
+        id_first_done_r <= 1'b0;
+      end
+      else if (id_first_only & ~stall_all & ~flush) begin
+        id_first_done_r <= 1'b1;
+      end
+    end
+  end
+  else begin: no_first
+    assign id_first_only = 1'b0;
+    assign id_first_done_r = 1'b0;
+  end
+
   // barrier control
   assign mcsr_barsend_li = id_r.decode.is_barsend_op & id_issue;
   assign stall_barrier = id_r.decode.is_barrecv_op & (barrier_data_i != barrier_data_o);
@@ -1599,6 +1715,7 @@ module vanilla_core
       pred_or_jump_addr: id_r.pred_or_jump_addr,
       instruction: id_r.instruction,
       decode: id_r.decode,
+      dual: id_r.dual & ~id_first_only,
       rs1_val: rs1_val_to_exe,
       // rs2_val carries csr load values
       // if csr addr matches any of fcsr addr, then fcsr_data_v_lo will be asserted.
@@ -1618,20 +1735,22 @@ module vanilla_core
     end
     else begin
       npc_write_en = (exe_r.valid & mstatus_r.mie) | exe_r.decode.is_mret_op;
-      if (flush | stall_id) begin
+      if (flush | (stall_id & ~id_first_only)) begin
         exe_en = 1'b1;
         exe_n = '0;
       end
-      else if (id_r.decode.is_fp_op) begin
+      else if (id_r.decode.is_fp_op | id_first_done_r) begin
         // for fp_op, we still want to keep track of npc_r.
         // so we set the valid and pc_plus4.
+        // (The second of two instructions, after the first has left, is one word further.)
         exe_en = 1'b1;
         exe_n = '{
-          pc_plus4: id_r.pc_plus4,
+          pc_plus4: id_r.pc_plus4 + {id_first_done_r, 2'b00},
           valid: id_r.valid,
           pred_or_jump_addr: '0,
           instruction: '0,
           decode: '0,
+          dual: 1'b0,
           rs1_val: '0,
           rs2_val: '0,
           mem_addr_op2: '0,
@@ -1662,13 +1781,13 @@ module vanilla_core
 
   // ID -> FP_EXE
   frm_e fpu_rm;
-  assign fpu_rm = frm_e'((id_r.instruction.funct3 == eDYN)
+  assign fpu_rm = frm_e'((id_fp.instruction.funct3 == eDYN)
     ? frm_r
-    : id_r.instruction.funct3);
+    : id_fp.instruction.funct3);
 
   always_comb begin
     fp_exe_ctrl_n = '{
-      rd: id_r.instruction.rd,
+      rd: id_fp.instruction.rd,
       fp_decode: id_r.fp_decode,
       rm: fpu_rm
     };
@@ -1683,7 +1802,7 @@ module vanilla_core
       fp_exe_data_en = 1'b0;
     end
     else begin
-      if (flush | stall_id | ~id_r.decode.is_fp_op) begin
+      if (flush | stall_id | ~id_fp.decode.is_fp_op) begin
         // put nop in fp_exe.
         // we hold the data inputs steady in the case of a stall,
         // or if there is not a floating point operation
@@ -2026,6 +2145,18 @@ module vanilla_core
       assert(~id_r.decode.unsupported) else $error("Unsupported instruction: %8x", id_r.instruction);
 
       assert(~(flw_wb_ctrl_r.valid & fpu_float_v_lo)) else $error("FLW_WB and FPU2 both have a result for the FP write port.");
+
+      // dual issue: the integer side and the FP side need nothing from each other.
+      if (id_r.dual) begin
+        assert(~(id_r.decode.is_fp_op | id_r.decode.read_frs2 | id_r.decode.write_frd | id_r.decode.is_imul_op
+                 | id_r.decode.is_branch_op | id_r.decode.is_jal_op | id_r.decode.is_jalr_op
+                 | id_r.decode.is_csr_op | id_r.decode.is_mret_op))
+          else $error("Dual issue: %8x cannot be issued with the next instruction.", id_r.instruction);
+        assert(id_r.fp_decode.is_fpu_float_op & id_fp.decode.is_fp_op & ~id_fp.decode.read_rs1)
+          else $error("Dual issue: %8x cannot be issued with the previous instruction.", id_fp.instruction);
+        assert(~mie_r.trace) else $error("Dual issue while the trace interrupt is enabled.");
+      end
+      assert(id_r.dual | ~id_first_done_r) else $error("Dual issue: the first of two instructions has left, but ID has one.");
     end
   end
   // synopsys translate_on
