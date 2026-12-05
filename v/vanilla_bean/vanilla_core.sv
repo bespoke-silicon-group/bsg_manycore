@@ -1821,7 +1821,9 @@ module vanilla_core
       ? local_load_packed_data
       : mem_data_r.exe_result);
 
-  wire mem_result_valid = imul_v_lo | mem_ctrl_r.write_rd | mem_ctrl_r.write_frd;
+  // What MEM (or the IMUL in FPU1) has for WB. A DMEM FLW in MEM goes to FLW_WB, not WB, so
+  // a forced integer response does not have to wait for it.
+  wire mem_result_valid = imul_v_lo | mem_ctrl_r.write_rd;
  
  
   // MEM -> WB
