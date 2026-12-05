@@ -14,9 +14,10 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
   freeze-N            the tile is frozen for 40 cycles from cycle N of the stream
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
-exactly what this tree prints.
+exactly what this tree prints. With --on (this tree with dual issue on), pairs must have been
+issued.
 
-usage: cases.py [--sim SIM] [--ref SIM] [--case TAG ...] [--jobs N]
+usage: cases.py [--sim SIM] [--ref SIM] [--on SIM] [--case TAG ...] [--jobs N]
 Files are written to $BUILD/cases (default build/cases). The exit status is 1 on any finding.
 """
 import argparse, os, re, sys
@@ -140,25 +141,29 @@ def one(job):
     if res:
         for s, _ in sims:
             with open('%s/%s.log' % (d, s), 'w') as f: f.write(outs[s] or '')
-    return tag, res, {s: dg[s]['finish'] for s, _ in sims}
+    pairs = dg['on']['dualcov'][0] if 'on' in dg and dg['on']['dualcov'] else 0
+    return tag, res, {s: dg[s]['finish'] for s, _ in sims}, pairs
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(usage=__doc__)
     ap.add_argument('--sim', default=os.path.join(BUILD, 'new', 'sim'))
     ap.add_argument('--ref')
+    ap.add_argument('--on')
     ap.add_argument('--case', action='append')
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('JOBS', 8)))
     a = ap.parse_args()
     sims = [('new', os.path.abspath(a.sim))]
     if a.ref: sims.append(('ref', os.path.abspath(a.ref)))
+    if a.on: sims.append(('on', os.path.abspath(a.on)))
     cases = generate(os.path.join(BUILD, 'cases'))
     if a.case:
         unknown = set(a.case) - {c[0] for c in cases}
         if unknown: sys.exit('unknown cases: ' + ' '.join(sorted(unknown)))
         cases = [c for c in cases if c[0] in a.case]
-    nfail = 0; cyc = {}
+    nfail = 0; cyc = {}; pairs = 0
     with Pool(a.jobs) as pool:
-        for tag, res, fin in pool.imap(one, [(c, sims) for c in cases]):
+        for tag, res, fin, np in pool.imap(one, [(c, sims) for c in cases]):
+            pairs += np
             for s, c in fin.items(): cyc[s] = cyc.get(s, 0) + (c or 0)
             if res:
                 nfail += 1
@@ -166,4 +171,7 @@ if __name__ == '__main__':
                 for s, what in res[:6]: print('   %-4s %s' % (s, what[:230]))
     print('%d cases: %d with findings' % (len(cases), nfail))
     print('cycles: ' + '  '.join('%s %d' % (s, cyc.get(s, 0)) for s, _ in sims))
+    if a.on:
+        print('pairs issued: %d' % pairs)
+        if pairs == 0: sys.exit(1)
     sys.exit(1 if nfail else 0)

@@ -16,6 +16,7 @@ module icache
   #(`BSG_INV_PARAM(icache_tag_width_p)
     , `BSG_INV_PARAM(icache_entries_p)
     , `BSG_INV_PARAM(icache_block_size_in_words_p) // block size is power of 2.
+    , parameter dual_issue_p = 0
     , localparam icache_addr_width_lp=`BSG_SAFE_CLOG2(icache_entries_p/icache_block_size_in_words_p)
     , pc_width_lp=(icache_tag_width_p+`BSG_SAFE_CLOG2(icache_entries_p))
     , icache_block_offset_width_lp=`BSG_SAFE_CLOG2(icache_block_size_in_words_p)
@@ -39,6 +40,10 @@ module icache
     , input [pc_width_lp-1:0] pc_i
     , input [pc_width_lp-1:0] jalr_prediction_i
     , output [RV32_instr_width_gp-1:0] instr_o
+    // dual issue: instr_o and the instruction after it are issued together
+    , input dual_en_i
+    , output dual_o
+    , output [RV32_instr_width_gp-1:0] next_instr_o
     , output [pc_width_lp-1:0] pred_or_jump_addr_o
     , output [pc_width_lp-1:0] pc_r_o
     , output icache_miss_o
@@ -155,10 +160,52 @@ module icache
   // buffered writes
   icache_instr_s [icache_block_size_in_words_p-2:0] buffered_instr_r;
 
-  assign icache_data_li = '{
-    tag: w_tag
-    ,instr: {w_icache_instr, buffered_instr_r}
-  };
+  // the line that is written
+  icache_instr_s [icache_block_size_in_words_p-1:0] w_line;
+  assign w_line = {w_icache_instr, buffered_instr_r};
+
+  if (dual_issue_p) begin: w_dual
+    // Dual issue: an instruction and the next one in the line can be issued together (see
+    // dual_issue_pair.sv). This is worked out here, as the line is written, and kept in
+    // lower_sign of the first of the two. Only a branch and a JAL need their lower_sign, and
+    // neither is ever the first of two.
+    icache_instr_s [icache_block_size_in_words_p-1:0] w_line_dual;
+
+    for (genvar i = 0; i < icache_block_size_in_words_p; i++) begin: wd
+      instruction_s instr;
+      assign instr = {w_line[i].instr31to2, 2'b11};
+      wire needs_sign = (instr.op ==? `RV32_BRANCH) | (instr.op == `RV32_JAL_OP);
+
+      logic dual;
+      if (i == icache_block_size_in_words_p-1) begin: last
+        assign dual = 1'b0; // the next instruction is in another line
+      end
+      else begin: pair
+        dual_issue_pair pair0 (
+          .instr_i(instr)
+          ,.next_instr_i({w_line[i+1].instr31to2, 2'b11})
+          ,.dual_o(dual)
+        );
+      end
+
+      assign w_line_dual[i] = '{
+        instr31to2:  w_line[i].instr31to2
+        ,lower_cout: w_line[i].lower_cout
+        ,lower_sign: needs_sign ? w_line[i].lower_sign : dual
+      };
+    end
+
+    assign icache_data_li = '{
+      tag: w_tag
+      ,instr: w_line_dual
+    };
+  end
+  else begin: w_single
+    assign icache_data_li = '{
+      tag: w_tag
+      ,instr: w_line
+    };
+  end
 
   // icache write counter
   logic [icache_block_offset_width_lp-1:0] write_count_r;
@@ -229,9 +276,11 @@ module icache
   // Energy-saving logic
   // - Don't read the icache if the current pc is not at the last word of the block, and 
   //   there is a hint from the next-pc logic that it is reading pc+4 next (no branch or jump).
+  //   With dual issue the hint can mean pc+8, which is past the last word one word earlier.
+  wire [icache_block_offset_width_lp:0] next_block_offset = pc_r[0+:icache_block_offset_width_lp] + 1'b1 + dual_o;
   assign v_li = w_i
     ? write_en_icache
-    : (v_i & ((&pc_r[0+:icache_block_offset_width_lp]) | ~read_pc_plus4_i));
+    : (v_i & (next_block_offset[icache_block_offset_width_lp] | ~read_pc_plus4_i));
 
 
   // Merge the PC lower part and high part
@@ -285,6 +334,18 @@ module icache
 
   wire is_jal_instr =  instr_out.op == `RV32_JAL_OP;
   wire is_jalr_instr = instr_out.op == `RV32_JALR_OP;
+  wire is_branch_instr = instr_out.op ==? `RV32_BRANCH;
+
+  // Dual issue: in an instruction that is not a branch or a JAL, lower_sign tells that it is
+  // issued together with the next one in the line (see the write side).
+  if (dual_issue_p) begin: r_dual
+    assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr & ~is_jal_instr;
+    assign next_instr_o = {icache_data_lo.instr[pc_r[0+:icache_block_offset_width_lp] + 1'b1].instr31to2, 2'b11};
+  end
+  else begin: r_single
+    assign dual_o = 1'b0;
+    assign next_instr_o = '0;
+  end
 
   // these are bytes address
   logic [pc_width_lp+2-1:0] jal_pc;
