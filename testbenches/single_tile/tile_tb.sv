@@ -1,5 +1,5 @@
 // Single-tile testbench.
-// DUT: one bsg_manycore_tile_compute_mesh. The testbench is the rest of the machine: a host
+// DUT: one bsg_manycore_tile_compute (2D mesh, ruche_factor_X_p = 0). The testbench is the rest of the machine: a host
 // that loads and starts the tile, and a memory model that answers the tile's remote requests.
 // The timing of everything the tile sees can be varied (plusargs below), which the same
 // program must not notice. Modules bound into the core print traces, check end-of-run
@@ -67,7 +67,23 @@ module tile_tb
 
   bsg_manycore_link_sif_s [S:W] link_li, link_lo;
 
-  bsg_manycore_tile_compute_mesh #(
+  // The tile's horizontal links are mesh links, which drop src_y from requests.
+  // The testbench is in the tile's row, so it restores the tile's y.
+  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_mesh_link_sif_s [E:W][0:0] hor_link_li, hor_link_lo;
+  for (genvar d = W; d <= E; d++) begin: hl
+    bsg_manycore_mesh_link_adapter #(
+      .addr_width_p(addr_width_p), .data_width_p(data_width_p)
+      ,.x_cord_width_p(x_cord_width_p), .y_cord_width_p(y_cord_width_p)
+      ,.hor_not_ver_p(1)
+    ) adapter (
+      .clk_i(clk), .reset_i(reset), .my_cord_i(my_gy)
+      ,.link_i(link_li[d]), .link_o(link_lo[d])
+      ,.mesh_link_i(hor_link_lo[d][0]), .mesh_link_o(hor_link_li[d][0])
+    );
+  end
+
+  bsg_manycore_tile_compute #(
     .dmem_size_p(dmem_size_p)
     ,.vcache_size_p(vcache_sets_p*vcache_ways_p*vcache_block_size_in_words_p)
     ,.icache_entries_p(icache_entries_p)
@@ -84,16 +100,20 @@ module tile_tb
     ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
     ,.vcache_sets_p(vcache_sets_p)
     ,.ipoly_hashing_p(ipoly_hashing_p)
+    ,.ruche_factor_X_p(0)
+    ,.barrier_ruche_factor_X_p(3)
   ) dut (
     .clk_i(clk)
     ,.reset_i(reset)
     ,.reset_o()
-    ,.link_i(link_li)
-    ,.link_o(link_lo)
-    ,.barrier_link_i('0)
-    ,.barrier_link_o()
-    ,.barrier_ruche_link_i('0)
-    ,.barrier_ruche_link_o()
+    ,.ver_link_i(link_li[S:N])
+    ,.ver_link_o(link_lo[S:N])
+    ,.hor_link_i(hor_link_li)
+    ,.hor_link_o(hor_link_lo)
+    ,.ver_barrier_link_i('0)
+    ,.ver_barrier_link_o()
+    ,.hor_barrier_link_i('0)
+    ,.hor_barrier_link_o()
     ,.global_x_i(my_gx)
     ,.global_y_i(my_gy)
     ,.global_x_o()

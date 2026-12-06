@@ -1,7 +1,7 @@
 # Single-tile testbench
 
-One `bsg_manycore_tile_compute_mesh` and nothing else. The testbench (`tile_tb.sv`) plays
-the rest of the machine: a host that loads and starts the tile, and a memory model that
+One `bsg_manycore_tile_compute` (a 2D mesh tile, `ruche_factor_X_p` = 0) and nothing else.
+The testbench (`tile_tb.sv`) plays the rest of the machine: a host that loads and starts the tile, and a memory model that
 answers its remote requests. It can change the timing of everything the tile sees: response
 latency, jitter, order, bursts, back-pressure, how much of the program is in the icache,
 host traffic, interrupts. A program must compute the same thing whatever the timing, and
