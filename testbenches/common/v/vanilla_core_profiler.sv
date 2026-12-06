@@ -92,6 +92,7 @@ module vanilla_core_profiler
     , input id_signals_s id_r
     , input id_fp_signals_s id_fp
     , input id_first_done_r
+    , input id_first_only
     , input exe_signals_s exe_r
     , input fp_exe_ctrl_signals_s fp_exe_ctrl_r
 
