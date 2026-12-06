@@ -1,0 +1,56 @@
+
+obj/fma_c_main.sifive-7-series.o:     file format elf32-littleriscv
+
+
+Disassembly of section .text.startup:
+
+00000000 <main>:
+   0:	ff010113          	addi	x2,x2,-16
+   4:	00112623          	sw	x1,12(x2)
+   8:	00000097          	auipc	x1,0x0
+   c:	000080e7          	jalr	x1,0(x1) # 8 <main+0x8>
+  10:	000007b7          	lui	x15,0x0
+  14:	00000737          	lui	x14,0x0
+  18:	00078793          	addi	x15,x15,0 # 0 <main>
+  1c:	00072687          	flw	f13,0(x14) # 0 <main>
+  20:	0047a707          	flw	f14,4(x15)
+  24:	0087a607          	flw	f12,8(x15)
+  28:	0007a787          	flw	f15,0(x15)
+  2c:	60e7f7c3          	fmadd.s	f15,f15,f14,f12
+  30:	a0d7a753          	feq.s	x14,f15,f13
+  34:	02071463          	bne	x14,x0,5c <.L2>
+  38:	000007b7          	lui	x15,0x0
+  3c:	000006b7          	lui	x13,0x0
+  40:	0007a783          	lw	x15,0(x15) # 0 <main>
+  44:	4010f737          	lui	x14,0x4010f
+  48:	0006a683          	lw	x13,0(x13) # 0 <main>
+  4c:	01079793          	slli	x15,x15,0x10
+  50:	00d787b3          	add	x15,x15,x13
+  54:	acf72c23          	sw	x15,-1320(x14) # 4010ead8 <.L6+0x4010ea40>
+
+00000058 <.L3>:
+  58:	0000006f          	jal	x0,58 <.L3>
+
+0000005c <.L2>:
+  5c:	00c7a787          	flw	f15,12(x15)
+  60:	000007b7          	lui	x15,0x0
+  64:	0007a783          	lw	x15,0(x15) # 0 <main>
+  68:	00000737          	lui	x14,0x0
+  6c:	78c77747          	fmsub.s	f14,f14,f12,f15
+  70:	00072703          	lw	x14,0(x14) # 0 <main>
+  74:	01079793          	slli	x15,x15,0x10
+  78:	00e787b3          	add	x15,x15,x14
+  7c:	a0d72753          	feq.s	x14,f14,f13
+  80:	00071863          	bne	x14,x0,90 <.L4>
+  84:	4010f737          	lui	x14,0x4010f
+  88:	acf72c23          	sw	x15,-1320(x14) # 4010ead8 <.L6+0x4010ea40>
+
+0000008c <.L5>:
+  8c:	0000006f          	jal	x0,8c <.L5>
+
+00000090 <.L4>:
+  90:	4010f737          	lui	x14,0x4010f
+  94:	acf72823          	sw	x15,-1328(x14) # 4010ead0 <.L6+0x4010ea38>
+
+00000098 <.L6>:
+  98:	0000006f          	jal	x0,98 <.L6>

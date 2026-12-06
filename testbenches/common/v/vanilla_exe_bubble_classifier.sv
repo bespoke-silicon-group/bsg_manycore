@@ -21,6 +21,9 @@ module vanilla_exe_bubble_classifier
    ,input icache_miss_in_pipe
    ,input stall_all
    ,input stall_id
+   // dual issue: the first of two instructions in ID has left already, or leaves by itself
+   ,input id_first_done_r
+   ,input id_first_only
    ,input stall_depend_long_op
    ,input stall_depend_local_load
    ,input stall_depend_imul
@@ -53,6 +56,7 @@ module vanilla_exe_bubble_classifier
    ,input [RV32_reg_addr_width_gp-1:0] float_sb_clear_id
 
    ,input id_signals_s id_r
+   ,input id_fp_signals_s id_fp
    ,input exe_signals_s exe_r
    ,input fp_exe_ctrl_signals_s fp_exe_ctrl_r
 
@@ -145,7 +149,8 @@ module vanilla_exe_bubble_classifier
     end
     else begin
       if (~stall_all) begin
-        if (stall_id | flush) begin
+        // (the instruction in id_r goes to EXE: alone, with the second of a pair, or ahead of it)
+        if (~(~id_first_done_r & (~stall_id | id_first_only)) | flush) begin
           is_exe_seq_lw_r <= 1'b0;
           is_exe_seq_flw_r <= 1'b0;
         end
@@ -161,52 +166,58 @@ module vanilla_exe_bubble_classifier
   assign is_exe_seq_flw_o = is_exe_seq_flw_r;
 
 
+  // The registers of the instruction in id_r count until it has left ID: once the first of two
+  // instructions has gone ahead (dual issue), only the second one, on the FP side, waits.
+  wire id_r_read_rs1 = id_r.decode.read_rs1 & ~id_first_done_r;
+  wire id_r_read_rs2 = id_r.decode.read_rs2 & ~id_first_done_r;
+  wire id_r_write_rd = id_r.decode.write_rd & ~id_first_done_r;
+
   wire stall_depend_group_load = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].remote_group_load) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].remote_group_load) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].remote_group_load) |
-          (id_r.decode.read_frs1 & float_sb[id_r.instruction.rs1].remote_group_load) |
-          (id_r.decode.read_frs2 & float_sb[id_r.instruction.rs2].remote_group_load) |
-          (id_r.decode.write_frd & float_sb[id_r.instruction.rd].remote_group_load));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_group_load) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].remote_group_load) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].remote_group_load) |
+          (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_group_load) |
+          (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_group_load) |
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_group_load));
 
   wire stall_depend_global_load = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].remote_global_load) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].remote_global_load) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].remote_global_load) |
-          (id_r.decode.read_frs1 & float_sb[id_r.instruction.rs1].remote_global_load) |
-          (id_r.decode.read_frs2 & float_sb[id_r.instruction.rs2].remote_global_load) |
-          (id_r.decode.write_frd & float_sb[id_r.instruction.rd].remote_global_load));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_global_load) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].remote_global_load) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].remote_global_load) |
+          (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_global_load) |
+          (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_global_load) |
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_global_load));
 
   wire stall_depend_dram_load = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_load) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_load) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].remote_dram_load) |
-          (id_r.decode.read_frs1 & float_sb[id_r.instruction.rs1].remote_dram_load) |
-          (id_r.decode.read_frs2 & float_sb[id_r.instruction.rs2].remote_dram_load) |
-          (id_r.decode.write_frd & float_sb[id_r.instruction.rd].remote_dram_load));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_load) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_load) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].remote_dram_load) |
+          (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_dram_load) |
+          (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_dram_load) |
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_load));
 
   wire stall_depend_dram_seq_load = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_seq_load) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_seq_load) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].remote_dram_seq_load) |
-          (id_r.decode.read_frs1 & float_sb[id_r.instruction.rs1].remote_dram_seq_load) |
-          (id_r.decode.read_frs2 & float_sb[id_r.instruction.rs2].remote_dram_seq_load) |
-          (id_r.decode.write_frd & float_sb[id_r.instruction.rd].remote_dram_seq_load));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_seq_load) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_seq_load) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].remote_dram_seq_load) |
+          (id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].remote_dram_seq_load) |
+          (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].remote_dram_seq_load) |
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].remote_dram_seq_load));
 
   wire stall_depend_dram_amo = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_amo) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_amo) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].remote_dram_amo));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].remote_dram_amo) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].remote_dram_amo) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].remote_dram_amo));
 
   wire stall_depend_idiv = stall_depend_long_op
-       & ((id_r.decode.read_rs1 & int_sb[id_r.instruction.rs1].idiv) |
-          (id_r.decode.read_rs2 & int_sb[id_r.instruction.rs2].idiv) |
-          (id_r.decode.write_rd & int_sb[id_r.instruction.rd].idiv));
+       & ((id_r_read_rs1 & int_sb[id_r.instruction.rs1].idiv) |
+          (id_r_read_rs2 & int_sb[id_r.instruction.rs2].idiv) |
+          (id_r_write_rd & int_sb[id_r.instruction.rd].idiv));
 
   wire stall_depend_fdiv = stall_depend_long_op
-       & ((id_r.decode.read_frs1 & float_sb[id_r.instruction.rs1].fdiv_fsqrt) |
-          (id_r.decode.read_frs2 & float_sb[id_r.instruction.rs2].fdiv_fsqrt) |
-          (id_r.decode.write_frd & float_sb[id_r.instruction.rd].fdiv_fsqrt));
+       & ((id_fp.decode.read_frs1 & float_sb[id_fp.instruction.rs1].fdiv_fsqrt) |
+          (id_fp.decode.read_frs2 & float_sb[id_fp.instruction.rs2].fdiv_fsqrt) |
+          (id_fp.decode.write_frd & float_sb[id_fp.instruction.rd].fdiv_fsqrt));
 
   always_ff @ (posedge clk_i) begin
     if (reset_i) begin

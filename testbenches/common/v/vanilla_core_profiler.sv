@@ -90,6 +90,9 @@ module vanilla_core_profiler
     , input [reg_addr_width_lp-1:0] float_sb_clear_id
 
     , input id_signals_s id_r
+    , input id_fp_signals_s id_fp
+    , input id_first_done_r
+    , input id_first_only
     , input exe_signals_s exe_r
     , input fp_exe_ctrl_signals_s fp_exe_ctrl_r
 
@@ -175,6 +178,9 @@ module vanilla_core_profiler
   // fdiv/fsqrt
   wire fdiv_inc = fp_exe_ctrl_r.fp_decode.is_fdiv_op;
   wire fsqrt_inc = fp_exe_ctrl_r.fp_decode.is_fsqrt_op;
+
+  // an instruction in FP_EXE. With dual issue, EXE can have an instruction of its own.
+  wire fp_exe_inc = fpu_float_inc | fpu_int_inc | fdiv_inc | fsqrt_inc;
 
   // LSU
   wire local_ld_inc = exe_r.decode.is_load_op & lsu_dmem_v_lo & exe_r.decode.write_rd;
@@ -313,7 +319,8 @@ module vanilla_core_profiler
     end
     else begin
       if (~stall_all & ~stall_id) begin
-        fp_exe_pc_r <= id_pc;
+        // with dual issue, the FP instruction is the second of two in ID, unless the first one has left
+        fp_exe_pc_r <= (id_r.dual & ~id_first_done_r) ? (id_pc + 'd4) : id_pc;
       end  
     end
   end
@@ -555,7 +562,8 @@ module vanilla_core_profiler
         else if (fdiv_inc) stat_r.fdiv++;
         else if (fsqrt_inc) stat_r.fsqrt++;
 
-        else if (local_ld_inc) stat_r.local_ld++;
+        // EXE: with dual issue, it can have an instruction while FP_EXE has one.
+        if (local_ld_inc) stat_r.local_ld++;
         else if (local_st_inc) stat_r.local_st++;
         else if (remote_ld_dram_inc & ~is_exe_seq_lw) stat_r.remote_ld_dram++;
         else if (remote_ld_dram_inc & is_exe_seq_lw) stat_r.remote_seq_ld_dram++;
@@ -658,6 +666,8 @@ module vanilla_core_profiler
         else if (barsend_inc) stat_r.barsend++;
         else if (barrecv_inc) stat_r.barrecv++;
 
+        // a cycle with an instruction in FP_EXE is neither a bubble nor a stall
+        else if (fp_exe_inc) begin end
         else if (branch_miss_bubble_inc) stat_r.branch_miss_bubble++;
         else if (jalr_miss_bubble_inc) stat_r.jalr_miss_bubble++;
         else if (icache_miss_bubble_inc) stat_r.icache_miss_bubble++;
@@ -1078,7 +1088,9 @@ module vanilla_core_profiler
           else if (fdiv_inc) print_operation_trace("fdiv", exe_pc);
           else if (fsqrt_inc) print_operation_trace("fsqrt", exe_pc);
 
-          else if (local_ld_inc) print_operation_trace("local_ld", exe_pc);
+          // EXE: with dual issue, it can have an instruction while FP_EXE has one.
+          // Such a cycle has two lines.
+          if (local_ld_inc) print_operation_trace("local_ld", exe_pc);
           else if (local_st_inc) print_operation_trace("local_st", exe_pc);
           else if (remote_ld_dram_inc) print_operation_trace("remote_ld_dram", exe_pc);
           else if (remote_ld_global_inc) print_operation_trace("remote_ld_global", exe_pc);
@@ -1163,6 +1175,9 @@ module vanilla_core_profiler
 
           else if (barsend_inc) print_operation_trace("barsend", exe_pc);
           else if (barrecv_inc) print_operation_trace("barrecv", exe_pc);
+
+          // the instruction in FP_EXE has its line already
+          else if (fp_exe_inc) begin end
 
           // Traces that can be attributed to stall_all should have higher priority of being printed
           // than stall_id, flush traces.
