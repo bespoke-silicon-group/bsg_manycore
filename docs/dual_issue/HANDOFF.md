@@ -2,7 +2,7 @@
 
 This file carries over a design conversation so that work can continue inside the `bsg_manycore` repository. Read it fully before proposing or writing anything. It is meant to live at `docs/dual_issue/HANDOFF.md`, with the model in `docs/dual_issue/model/`. Unprefixed line numbers such as `:1625` refer to `v/vanilla_bean/vanilla_core.sv` at commit `fe04697c` (28 Nov 2026), before any dual-issue change; re-check them if the tree has moved.
 
-Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID, and then FLW;FP (5.11, 6.2, 11.5).
+Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID, and then FLW;FP (5.11, 6.2, 11.5). The rebase onto #804, a second review, synthesis and the 16x8 regression, all of 5 Dec 2026, are in 11.6 to 11.8.
 
 ## 1. Goal
 
@@ -15,14 +15,15 @@ Done
 - **Base int;FP pairing is in RTL** (5.2, 5.3, 5.9), off by default. It is turned on by building with `+define+BSG_VANILLA_DUAL_ISSUE=1`. Changed: `vanilla_core.sv`, `icache.sv`, `bsg_vanilla_pkg.sv`, `bsg_vanilla_defines.svh` (+202 -44 lines) and the new `dual_issue_pair.sv` (62 lines).
 - **The first instruction of a pair does not wait for the second** (5.7, 5.10): it leaves ID by itself when only the FP instruction has to wait. One flop, and 66 lines added and 17 removed in `vanilla_core.sv`. Tested as in 11.4; not reviewed yet.
 - **FLW;FP pairing is in RTL** (5.4, 5.11), as level 2 of the same switch (`+define+BSG_VANILLA_DUAL_ISSUE=2`); level 1 is the base pairing alone. It adds 178 lines and removes 33 in `vanilla_core.sv`, `dual_issue_pair.sv`, `icache.sv`, `regfile.sv`, `regfile_synth.sv`, `scoreboard.sv` and the defines. It is tested (11.5; again after the rebase onto the FP write-order fix of #804, 11.6, and after a second review, 11.7) and measured (6.2).
-- It is tested in simulation, on and off, and was reviewed independently (section 11). With it off, every regression and random run was cycle for cycle what it was before; the synthesized netlists have not been compared.
+- It is tested in simulation, on and off, and was reviewed independently (section 11). With it off, every regression and random run was cycle for cycle what it was before, and the synthesized core has master's area and slack within the noise of the flow (11.8); the netlists have not been compared.
+- **Synthesized** (11.8): Design Compiler, the core alone, one run per build at 825 ps. Level 2 adds 8.6% to the standard-cell area of level 1 (9.6% to master's), four fifths of it in the FP regfile, and leaves the worst path where level 1 has it: the icache fetch loop, with 10 to 12 ps less slack than on master.
 - The model was checked against the RTL: same cycles per iteration on every loop tried (6.1).
 - Plan steps 1 and 2 were measured as far as this repository allows (8.1, 8.2).
 - Simulation-only modules count both the EXE and the FP_EXE instruction of a cycle: profiler, stall classifier, PC histogram, tracer.
 - Tests added: `software/spmd/dual_issue_asm_test`, `software/spmd/interrupt_tests/trace_dual_issue_test.S`, the single-tile testbench with its random and directed programs (`testbenches/single_tile`) and the icache unit test (`testbenches/icache`).
 
 Not done
-- **Nothing has been synthesized.** Costs are still counts from reading the code. The gate "no cycle-time loss" is open.
+- **Cycle time.** With dual issue on, the core's worst path, the icache fetch loop, has 10 to 12 ps less slack than on master (11.8), so the gate "no cycle-time loss" is not passed. That loss comes with level 1. The tile and the hardened regfile have not been synthesized.
 - Bump and FSW;FP (5.5, 5.6).
 - The GCC tune (section 7). Measurements use loops reordered by the model's scheduler.
 - A machine configuration parameter for the feature (section 9).
@@ -295,7 +296,7 @@ Short non-unrolled loops gain about 1%. Loops that cannot hoist loads above stor
 | two from DMEM, two from the DRAM in turn | `flw k+1; fadd ..k` | 762 | 762 |
 
   A pair gains where its FP instruction has what it needs; where the FP instruction waits, the FLW goes ahead and the cycles are those of level 1.
-- **`make regress` on the 16x8 pod**, level 2 against level 1 (195 simulations, before the rebase onto #804): the same verdicts, 191 finish at the same time and 4 earlier, none later. Earlier: `kmean` by 1.1%, `dual_issue_asm_test` by 0.7%, `bsg_attr_noalias_remote_ex` by 0.10% and `bsg_attr_noalias_ex` by 0.05%; all but the second have their data in the DRAM.
+- **`make regress` on the 16x8 pod**, level 2 against level 1 (197 simulations, 11.8): the same verdicts, 192 finish at the same time and 5 earlier, none later. Earlier: `flw_write_order_asm_test` by 4.3% (its cases 3 and 4 are for level 2), `kmean` by 1.1%, `dual_issue_asm_test` by 0.6%, `bsg_attr_noalias_remote_ex` by 0.10% and `bsg_attr_noalias_ex` by 0.05%; `kmean` and the last two have their data in the DRAM. Before the rebase onto #804 (195 simulations) the last four were earlier by about as much.
 
 ## 7. Compiler and software side
 
@@ -460,7 +461,7 @@ The four commits of level 2 were replayed onto #803 after its rebase onto master
 - **icache alone**: passes in Verilator and in VCS.
 - **Loops and streams (6.2)**: with local data no change at any level. With the data in the DRAM level 2 is the same in all 212 cases; off and level 1 change as #804 changed them. The streams take the same cycles.
 
-Not run again: the 16x8 `make regress`. Not run at all: synthesis of level 2 (the paths to look at are the forwarding from FPU2 to ID and the regfile's write data, not only the core's worst path), the hardened regfile.
+Not run here: the 16x8 `make regress` and synthesis (both in 11.8). Not run at all: the hardened regfile.
 
 ### 11.7 After a second review, 5 Dec 2026
 
@@ -475,7 +476,28 @@ A second review (the code-review tool) found no bug in the core's RTL, and fifte
 - **Mutation check**: 82 mutants, 81 caught; the one that is not is `pair_branch`, as before (11.1). `flw_never` and `flw_split` (FLW pairs never formed, or never leaving ID together) are caught by the new coverage checks; `p1_resp_fpu`, `p1_fpu1_wait` and `p1_fpu_port` break the port that the FPU shares with the loads (#804) and are built at level 1. Six only cost cycles: `first_never`, `first_mask`, `first_flw_own`, `w2_fdiv_wait`, `flw_never` and `flw_split`.
 - **Results**: the 313 directed cases and 5,000 random programs (1,000 per mode) at levels 0, 1 and 2: no finding; zeros against random initial values: no difference; VCS, four-state: the 313 directed cases and 1,000 random programs (200 per mode), no finding, with the cycles of Verilator. 4x2 pod, VCS: `flw_write_order_asm_test` passes at levels 0, 1 and 2 (23,256,000, 23,209,000 and 21,905,000 with the aligned pairs), `dual_issue_asm_test` finishes at 1,607,000, 1,578,000 and 1,567,000, and the 33 interrupt tests pass at each level with the finish times they had. The icache and regfile unit tests pass in Verilator and VCS.
 
-Not run again: the 16x8 `make regress`. Not run at all: synthesis of level 2.
+The 16x8 `make regress` and synthesis followed: 11.8.
+
+### 11.8 Synthesis and the 16x8 regression, 5 Dec 2026
+
+On the branch as in 11.7 and on master `795245e9`, which has #804.
+
+- **Synthesis**: Design Compiler, the core alone (`vanilla_core` with the parameters of the 16x8 pod; the icache and the DMEM are memory macros, the FP regfile is `regfile_synth`), one run per build at 825 ps. Slack in ps; area and leakage against master:
+
+| | master | off | level 1 | level 2 |
+|---|---|---|---|---|
+| worst slack, register to register | -12.6 | -10.0 | -24.8 | -23.0 |
+| endpoints that miss, and their total slack | 26, -109.5 | 13, -80.0 | 17, -196.3 | 52, -330.9 |
+| standard-cell area | | -0.2% | +0.8% | +9.6% |
+| area with the two memory macros | | -0.1% | +0.4% | +4.2% |
+| FP regfile area | | -2.3% | -3.3% | +31.9% |
+| leakage | | -6.0% | -5.8% | +12.0% |
+
+- **The worst path** is the icache fetch loop in every build: from the icache macro back to its own address. Level 1 puts the pair mark on it; level 2 adds nothing to it. In this flow two builds of the same logic differ by up to about 10 ps, so off is as fast as master, and level 2 as level 1.
+- **The paths that level 2 adds**: the FPU's result forwarded to the FP instruction in ID misses FP_EXE's operand register by 2.0 ps (it meets by 1.1 at level 1 and by 0.0 on master). The second write port's enables and addresses meet by 90 ps; the regfile's write data meets by 0.1 ps, as at level 1 (0.5 on master).
+- **The other endpoints that miss at level 2** are mostly in the FPU: 28 registers that Design Compiler retimed into the multiply-add miss by up to 11.6 ps (0.3 at level 1). Those paths run inside the FPU from one retimed register to the next, which level 2 does not change; the FPU has 37 fewer retimed registers than at level 1.
+- **Area**: of what level 2 adds to level 1, four fifths is the FP regfile with its second write port; the rest is the pair rule in the icache, the forwarding, the write-back and the scoreboard's fourth source port. Two thirds of the added leakage is in the regfile too, though in this flow leakage has differed by 10% between builds of the same logic.
+- **`make regress` on the 16x8 pod, VCS**: master has 143 tests with 196 simulations, the branch 144 with 197 (`dual_issue_asm_test` is new), run at levels 0, 1 and 2. All pass, on master and at each level. Off finishes when master does in 195 of the 196; the other is `flw_write_order_asm_test`, which has two more cases here (25,069,000 against 12,442,000). Level 1 against off: 188 the same, 9 earlier and none later, `fmul_asm_test` by 3.3%, `dual_issue_asm_test` by 1.7%, `kmean` by 0.93%, `flw_write_order_asm_test` by 0.20% and five others by less than 0.1%. Level 2 against level 1: 6.2.
 
 ## 12. Where things are
 
