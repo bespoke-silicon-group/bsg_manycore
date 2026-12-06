@@ -1,0 +1,7 @@
+`verilator_config
+// Hierarchical Verilation for simsc-hier (machines/Makefile.verilator).
+// bsg_manycore_proc_vanilla, the vanilla core with its endpoint, is compiled
+// once for each distinct set of parameters, and every tile of the machine uses
+// that model: the tiles of a pod share one. The routers, the vcaches and the
+// testbench stay in the top model.
+hier_block -module "bsg_manycore_proc_vanilla"

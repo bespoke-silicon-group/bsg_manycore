@@ -87,9 +87,18 @@ To test this feature, set BSG\_PLATFORM=verilator in machines/platform.mk and th
 above instructions to run tests normally. With `VERILATOR_THREADS=48`, pod\_1x1\_4X2Y builds in
 under a minute and pod\_1x1 in about two and a half minutes. The 16-pod pod\_4x4 takes about 55
 minutes, almost all in Verilator's single-threaded front end, and its simulations use about 33 GB
-and run about 40 times as long as under VCS. Hierarchical Verilation, which bsg\_replicant's
-Verilator platform uses, may help there. verilator must be on your path (or override the
+and run about 40 times as long as under VCS. verilator must be on your path (or override the
 VERILATOR variable in machines/Makefile.verilator).
+
+`VERILATOR_HIERARCHY=processor` builds and runs `<machine>/simsc-hier`, the default simulator
+with hierarchical Verilation: Verilator compiles `bsg_manycore_proc_vanilla`, the core with its
+endpoint, once for every set of parameters (`machines/verilator_hierarchy.vlt`), and all tiles
+use that model, instead of compiling every tile. It prints what `simsc` prints, cycle for cycle.
+It is single-threaded, so it cannot be combined with `VERILATOR_SIM_THREADS`, and `TRACE`, `WAVE`
+and `PC_HIST` runs use the flat simulators. The build fails if Verilator flattens the block
+instead of keeping it. It needs Verilator 5.054 or later. It mostly saves build memory: on
+pod\_1x1, its largest build process peaked at 1.6 GB, and the build took 10 minutes, while the flat
+build had passed 10 GB (verilator 4 GB, two compiler processes 3.5 and 2.6 GB) after five minutes.
 
 As under VCS, the default machine binds no profilers and no instruction tracer: `make TRACE=1`
 uses `simsc-profile`, which has the profilers, and `make WAVE=1` uses `simsc-debug`, which has the
