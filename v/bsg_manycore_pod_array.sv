@@ -63,8 +63,6 @@ module bsg_manycore_pod_array
     , y_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_y_p)
 
 
-    , manycore_link_sif_width_lp =
-      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
     , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
     , mesh_link_sif_width_lp =
@@ -83,8 +81,8 @@ module bsg_manycore_pod_array
     input clk_i
 
     // vertical router links 
-    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_o
 
     // vcache wormhole links
     , input  [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
@@ -102,14 +100,13 @@ module bsg_manycore_pod_array
 
 
 
-  `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
   bsg_manycore_mesh_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
   bsg_manycore_mesh_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_lo;
+  bsg_manycore_mesh_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_li;
+  bsg_manycore_mesh_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_lo;
 
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][wh_ruche_factor_p-1:0] wh_link_sif_lo;

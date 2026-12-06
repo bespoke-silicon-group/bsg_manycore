@@ -108,10 +108,12 @@
 
   //  Mesh link struct
   //  The link between two neighboring nodes, and every ruche link.
-  //  Requests are routed X then Y, so a request on a horizontal link is still in
-  //  its source row: its src_y equals the y of every node on the link. A mesh link
-  //  drops src_y from the request, and the receiving node restores its own y
-  //  (bsg_manycore_mesh_link_adapter). Responses keep every field.
+  //  Requests are routed X then Y. A request on a horizontal link is still in its
+  //  source row, so a horizontal mesh link drops src_y. A request on a vertical
+  //  link is already in its destination column, so a vertical mesh link drops the
+  //  destination x. The receiving node restores its own coordinate
+  //  (bsg_manycore_mesh_link_adapter). Responses keep every field, so both kinds of
+  //  mesh link have the same width, which needs x_cord_width == y_cord_width.
   `define bsg_manycore_mesh_link_sif_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
     (`bsg_manycore_link_sif_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)-y_cord_width_mp)
 

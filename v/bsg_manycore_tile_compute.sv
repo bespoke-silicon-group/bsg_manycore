@@ -67,8 +67,8 @@ module bsg_manycore_tile_compute
     , output logic reset_o
 
     // vertical links
-    , input  [S:N][link_sif_width_lp-1:0] ver_link_i
-    , output [S:N][link_sif_width_lp-1:0] ver_link_o
+    , input  [S:N][mesh_link_sif_width_lp-1:0] ver_link_i
+    , output [S:N][mesh_link_sif_width_lp-1:0] ver_link_o
 
     // horizontal links: [0] neighbor, [1..R] ruche
     , input  [E:W][ruche_factor_X_p:0][mesh_link_sif_width_lp-1:0] hor_link_i
@@ -252,10 +252,23 @@ module bsg_manycore_tile_compute
 
 
   // connect vertical links
-  assign links_sif_li[N-1] = ver_link_i[N];
-  assign links_sif_li[S-1] = ver_link_i[S];
-  assign ver_link_o[N] = links_sif_lo[N-1];
-  assign ver_link_o[S] = links_sif_lo[S-1];
+  for (genvar d = int'(N); d <= S; d++) begin: vl
+    bsg_manycore_mesh_link_adapter #(
+      .addr_width_p(addr_width_p)
+      ,.data_width_p(data_width_p)
+      ,.x_cord_width_p(x_cord_width_p)
+      ,.y_cord_width_p(y_cord_width_p)
+      ,.hor_not_ver_p(0)
+    ) adapter (
+      .clk_i(clk_i)
+      ,.reset_i(reset_r)
+      ,.my_cord_i({pod_x_r, my_x_r})
+      ,.link_i(links_sif_lo[d-1])
+      ,.link_o(links_sif_li[d-1])
+      ,.mesh_link_i(ver_link_i[d])
+      ,.mesh_link_o(ver_link_o[d])
+    );
+  end
 
 
   // connect horizontal links that end at the router: [0] to W/E, [1] to RW/RE

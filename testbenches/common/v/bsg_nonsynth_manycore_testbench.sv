@@ -156,8 +156,8 @@ module bsg_nonsynth_manycore_testbench
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
-  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_li;
-  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_lo;
+  bsg_manycore_mesh_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_li;
+  bsg_manycore_mesh_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_lo;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0] wh_link_sif_lo;
   // horizontal links on each side: [0] neighbor, [1] ruche
@@ -259,6 +259,12 @@ module bsg_nonsynth_manycore_testbench
   bsg_manycore_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0][S:P] io_link_sif_lo;
 
   for (genvar x = 0; x < num_pods_x_p*num_tiles_x_p; x++) begin: io_rtr_x
+    // The first pod starts at 2^local_X_bits; SAFE_CLOG2 reserves one bit even for X=1.
+    // Add the column index to that origin, placing the single-column I/O router at X=2.
+    // Multiple pods across X are unsupported when each pod is only one tile wide.
+    // They require I/O X coordinates 2,4,..., but this formula produces 2,3,... .
+    wire [x_cord_width_p-1:0] io_x = x_cord_width_p'((1 << `BSG_SAFE_CLOG2(num_tiles_x_p))+x);
+
     bsg_manycore_mesh_node #(
       .x_cord_width_p(x_cord_width_p)
       ,.y_cord_width_p(y_cord_width_p)
@@ -277,17 +283,26 @@ module bsg_nonsynth_manycore_testbench
       ,.proc_link_sif_i(io_link_sif_li[x][P])
       ,.proc_link_sif_o(io_link_sif_lo[x][P])
 
-      // The first pod starts at 2^local_X_bits; SAFE_CLOG2 reserves one bit even for X=1.
-      // Add the column index to that origin, placing the single-column I/O router at X=2.
-      // Multiple pods across X are unsupported when each pod is only one tile wide.
-      // They require I/O X coordinates 2,4,..., but this formula produces 2,3,... .
-      ,.global_x_i(x_cord_width_p'((1 << `BSG_SAFE_CLOG2(num_tiles_x_p))+x))
+      ,.global_x_i(io_x)
       ,.global_y_i(y_cord_width_p'(0))
     );
 
     // connect to pod array
-    assign ver_link_sif_li[N][x] = io_link_sif_lo[x][S];
-    assign io_link_sif_li[x][S] = ver_link_sif_lo[N][x];
+    bsg_manycore_mesh_link_adapter #(
+      .addr_width_p(addr_width_p)
+      ,.data_width_p(data_width_p)
+      ,.x_cord_width_p(x_cord_width_p)
+      ,.y_cord_width_p(y_cord_width_p)
+      ,.hor_not_ver_p(0)
+    ) io_adapter (
+      .clk_i(clk_i)
+      ,.reset_i(reset_r)
+      ,.my_cord_i(io_x)
+      ,.link_i(io_link_sif_lo[x][S])
+      ,.link_o(io_link_sif_li[x][S])
+      ,.mesh_link_i(ver_link_sif_lo[N][x])
+      ,.mesh_link_o(ver_link_sif_li[N][x])
+    );
 
     // connect between io rtr
     if (x < (num_pods_x_p*num_tiles_x_p)-1) begin
@@ -733,7 +748,7 @@ module bsg_nonsynth_manycore_testbench
 
   // SOUTH VER LINK TIE OFFS
   for (genvar i = 0; i < num_pods_x_p*num_tiles_x_p; i++) begin
-    bsg_manycore_link_sif_tieoff #(
+    bsg_manycore_mesh_link_sif_tieoff #(
       .addr_width_p(addr_width_p)
       ,.data_width_p(data_width_p)
       ,.x_cord_width_p(x_cord_width_p)
