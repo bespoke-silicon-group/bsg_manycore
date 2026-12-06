@@ -1,0 +1,59 @@
+
+obj/harmonic_mean_main.sifive-7-series.o:     file format elf32-littleriscv
+
+
+Disassembly of section .text.startup:
+
+00000000 <main>:
+   0:	000007b7          	lui	x15,0x0
+   4:	ff010113          	addi	x2,x2,-16
+   8:	00078793          	addi	x15,x15,0 # 0 <main>
+   c:	000006b7          	lui	x13,0x0
+  10:	f0000753          	fmv.w.x	f14,x0
+  14:	10078713          	addi	x14,x15,256
+  18:	0006a687          	flw	f13,0(x13) # 0 <main>
+  1c:	00112623          	sw	x1,12(x2)
+  20:	00812423          	sw	x8,8(x2)
+
+00000024 <.L2>:
+  24:	0007a787          	flw	f15,0(x15)
+  28:	00478793          	addi	x15,x15,4
+  2c:	18f6f7d3          	fdiv.s	f15,f13,f15
+  30:	00f77753          	fadd.s	f14,f14,f15
+  34:	fee798e3          	bne	x15,x14,24 <.L2>
+  38:	000007b7          	lui	x15,0x0
+  3c:	00000537          	lui	x10,0x0
+  40:	0007a787          	flw	f15,0(x15) # 0 <main>
+  44:	00050513          	addi	x10,x10,0 # 0 <main>
+  48:	18e7f7d3          	fdiv.s	f15,f15,f14
+  4c:	e00787d3          	fmv.x.w	x15,f15
+  50:	00078593          	addi	x11,x15,0
+  54:	00078413          	addi	x8,x15,0
+  58:	00000097          	auipc	x1,0x0
+  5c:	000080e7          	jalr	x1,0(x1) # 58 <.L2+0x34>
+  60:	c909a7b7          	lui	x15,0xc909a
+  64:	4010f737          	lui	x14,0x4010f
+  68:	3f978793          	addi	x15,x15,1017 # c909a3f9 <.L4+0xc909a34d>
+  6c:	02f40263          	beq	x8,x15,90 <.L9>
+  70:	000007b7          	lui	x15,0x0
+  74:	000006b7          	lui	x13,0x0
+  78:	0007a783          	lw	x15,0(x15) # 0 <main>
+  7c:	0006a683          	lw	x13,0(x13) # 0 <main>
+  80:	01079793          	slli	x15,x15,0x10
+  84:	00d787b3          	add	x15,x15,x13
+  88:	acf72c23          	sw	x15,-1320(x14) # 4010ead8 <.L4+0x4010ea2c>
+
+0000008c <.L5>:
+  8c:	0000006f          	jal	x0,8c <.L5>
+
+00000090 <.L9>:
+  90:	000007b7          	lui	x15,0x0
+  94:	000006b7          	lui	x13,0x0
+  98:	0007a783          	lw	x15,0(x15) # 0 <main>
+  9c:	0006a683          	lw	x13,0(x13) # 0 <main>
+  a0:	01079793          	slli	x15,x15,0x10
+  a4:	00d787b3          	add	x15,x15,x13
+  a8:	acf72823          	sw	x15,-1328(x14)
+
+000000ac <.L4>:
+  ac:	0000006f          	jal	x0,ac <.L4>

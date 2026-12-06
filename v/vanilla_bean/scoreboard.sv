@@ -32,6 +32,8 @@ module scoreboard
     , input [num_clear_port_p-1:0][id_width_lp-1:0] clear_id_i
 
     , output logic dependency_o
+    // the same for each source port by itself
+    , output logic [num_src_port_p-1:0] src_dependency_o
   );
 
   logic [els_p-1:0] scoreboard_r;
@@ -172,6 +174,9 @@ module scoreboard
   wire depend_on_score = |{rd_depend_on_score, rs_depend_on_score};
 
   assign dependency_o = depend_on_sb | (depend_on_score & score_i & allow_zero);
+
+  assign src_dependency_o = (rs_depend_on_sb & ~rs_on_clear_combined)
+    | (rs_depend_on_score & {num_src_port_p{score_i & allow_zero}});
 
 
 
