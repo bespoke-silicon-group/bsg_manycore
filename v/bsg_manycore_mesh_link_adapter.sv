@@ -29,9 +29,9 @@ module bsg_manycore_mesh_link_adapter
     , localparam cord_width_lp = hor_not_ver_p ? y_cord_width_p : x_cord_width_p
     , packet_width_lp =
       `bsg_manycore_packet_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
-    , link_sif_width_lp =
+    , router_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
-    , mesh_link_sif_width_lp =
+    , manycore_link_sif_width_lp =
       `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     // Position of the dropped field in the request packet {..., src_y, src_x, y, x}.
@@ -46,16 +46,15 @@ module bsg_manycore_mesh_link_adapter
     , input [cord_width_lp-1:0] my_cord_i
 
     // router side
-    , input  [link_sif_width_lp-1:0] link_i
-    , output [link_sif_width_lp-1:0] link_o
+    , input  [router_link_sif_width_lp-1:0] link_i
+    , output [router_link_sif_width_lp-1:0] link_o
 
     // neighbor side
-    , input  [mesh_link_sif_width_lp-1:0] mesh_link_i
-    , output [mesh_link_sif_width_lp-1:0] mesh_link_o
+    , input  [manycore_link_sif_width_lp-1:0] mesh_link_i
+    , output [manycore_link_sif_width_lp-1:0] mesh_link_o
   );
 
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
 
   bsg_manycore_link_sif_s link_in, link_out;
   bsg_manycore_mesh_link_sif_s mesh_link_in, mesh_link_out;

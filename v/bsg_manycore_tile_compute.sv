@@ -56,9 +56,7 @@ module bsg_manycore_tile_compute
     , hetero_type_p = 0
     , debug_p = 0
 
-    , localparam link_sif_width_lp =
-      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
-    , mesh_link_sif_width_lp =
+    , localparam manycore_link_sif_width_lp =
       `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
   )
   (
@@ -67,12 +65,12 @@ module bsg_manycore_tile_compute
     , output logic reset_o
 
     // vertical links
-    , input  [S:N][mesh_link_sif_width_lp-1:0] ver_link_i
-    , output [S:N][mesh_link_sif_width_lp-1:0] ver_link_o
+    , input  [S:N][manycore_link_sif_width_lp-1:0] ver_link_i
+    , output [S:N][manycore_link_sif_width_lp-1:0] ver_link_o
 
     // horizontal links: [0] neighbor, [1..R] ruche
-    , input  [E:W][ruche_factor_X_p:0][mesh_link_sif_width_lp-1:0] hor_link_i
-    , output [E:W][ruche_factor_X_p:0][mesh_link_sif_width_lp-1:0] hor_link_o
+    , input  [E:W][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_i
+    , output [E:W][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_o
 
     // vertical barrier links
     , input  [S:N] ver_barrier_link_i

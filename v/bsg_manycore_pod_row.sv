@@ -63,7 +63,7 @@ module bsg_manycore_pod_row
 
     , localparam wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
-    , mesh_link_sif_width_lp =
+    , manycore_link_sif_width_lp =
       `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
     // horizontal links per row on each side: the neighbor link, and one ruche link
     , edge_links_lp = (ruche_factor_X_p > 0) ? 2 : 1
@@ -81,16 +81,16 @@ module bsg_manycore_pod_row
     , input [num_pods_x_p-1:0][num_tiles_x_p-1:0] reset_i
     
     // vertical router links 
-    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_o
+    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // vcache wormhole links
     , input  [E:W][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
     , output [E:W][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_o
 
     // horizontal links: [0] neighbor, [1] ruche
-    , input  [E:W][num_tiles_y_p-1:0][edge_links_lp-1:0][mesh_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][num_tiles_y_p-1:0][edge_links_lp-1:0][mesh_link_sif_width_lp-1:0] hor_link_sif_o
+    , input  [E:W][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
 
     // global coordinates
     , input [num_pods_x_p-1:0][num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_i
@@ -98,7 +98,7 @@ module bsg_manycore_pod_row
   );
 
 
-  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
 

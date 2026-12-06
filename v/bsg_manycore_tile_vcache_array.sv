@@ -44,7 +44,7 @@ module bsg_manycore_tile_vcache_array
     , num_clk_ports_p=1
     //, parameter reset_depth_p = 3
 
-    , localparam mesh_link_sif_width_lp =
+    , localparam manycore_link_sif_width_lp =
       `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     , wh_link_sif_width_lp = 
@@ -58,8 +58,8 @@ module bsg_manycore_tile_vcache_array
     , input  [E:W][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
     , output [E:W][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_o  
     
-    , input  [S:N][subarray_num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][subarray_num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_o
+    , input  [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // coord id
     , input [subarray_num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_i
@@ -69,7 +69,7 @@ module bsg_manycore_tile_vcache_array
   );
 
 
-  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
   logic [subarray_num_tiles_x_p-1:0] reset_li, reset_lo;

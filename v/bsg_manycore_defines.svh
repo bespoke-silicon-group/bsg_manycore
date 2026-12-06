@@ -93,19 +93,6 @@
   `define declare_bsg_manycore_rev_link_sif_s(x_cord_width_mp,y_cord_width_mp,data_width_mp) \
     `declare_bsg_ready_and_link_sif_s(`bsg_manycore_return_packet_width(x_cord_width_mp,y_cord_width_mp,data_width_mp),bsg_manycore_rev_link_sif_s)
 
-
-  // Users should use this macro to declare link_sif.
-  `define declare_bsg_manycore_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
-    `declare_bsg_manycore_fwd_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp); \
-    `declare_bsg_manycore_rev_link_sif_s(x_cord_width_mp,y_cord_width_mp,data_width_mp);               \
-                                         \
-    typedef struct packed {              \
-      bsg_manycore_fwd_link_sif_s fwd;   \
-      bsg_manycore_rev_link_sif_s rev;   \
-    } bsg_manycore_link_sif_s
-
-
-
   //  Mesh link struct
   //  The link between two neighboring nodes, and every ruche link.
   //  Requests are routed X then Y. A request on a horizontal link is still in its
@@ -117,7 +104,17 @@
   `define bsg_manycore_mesh_link_sif_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
     (`bsg_manycore_link_sif_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)-y_cord_width_mp)
 
-  `define declare_bsg_manycore_mesh_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
+  // Users should use this macro to declare link_sif. It declares the full link,
+  // bsg_manycore_link_sif_s, and the mesh link, bsg_manycore_mesh_link_sif_s.
+  `define declare_bsg_manycore_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
+    `declare_bsg_manycore_fwd_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp); \
+    `declare_bsg_manycore_rev_link_sif_s(x_cord_width_mp,y_cord_width_mp,data_width_mp);               \
+                                         \
+    typedef struct packed {              \
+      bsg_manycore_fwd_link_sif_s fwd;   \
+      bsg_manycore_rev_link_sif_s rev;   \
+    } bsg_manycore_link_sif_s;           \
+                                          \
     `declare_bsg_ready_and_link_sif_s(`bsg_manycore_packet_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)-y_cord_width_mp,bsg_manycore_fwd_mesh_link_s); \
     `declare_bsg_ready_and_link_sif_s(`bsg_manycore_return_packet_width(x_cord_width_mp,y_cord_width_mp,data_width_mp),bsg_manycore_rev_mesh_link_s); \
     typedef struct packed {               \

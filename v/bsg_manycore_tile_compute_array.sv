@@ -69,7 +69,7 @@ module bsg_manycore_tile_compute_array
     , localparam y_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_y_p)
     , x_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_x_p)
 
-    , mesh_link_sif_width_lp =
+    , manycore_link_sif_width_lp =
       `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     // enable debugging
@@ -82,12 +82,12 @@ module bsg_manycore_tile_compute_array
     , output logic [subarray_num_tiles_x_p-1:0] reset_o
 
     // horizontal -- {E,W}: [0] neighbor, [1..R] ruche
-    , input  [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][mesh_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][mesh_link_sif_width_lp-1:0] hor_link_sif_o
+    , input  [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
 
     // vertical -- {S,N}
-    , input  [S:N][subarray_num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][subarray_num_tiles_x_p-1:0][mesh_link_sif_width_lp-1:0] ver_link_sif_o
+    , input  [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // barrier links
     , input  [S:N][subarray_num_tiles_x_p-1:0] ver_barrier_link_i
@@ -122,7 +122,7 @@ module bsg_manycore_tile_compute_array
 
 
   // Instantiate tiles.
-  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   bsg_manycore_mesh_link_sif_s [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][S:N] ver_link_in, ver_link_out;
   bsg_manycore_mesh_link_sif_s [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][E:W][ruche_factor_X_p:0] hor_link_in, hor_link_out;
 
@@ -251,7 +251,7 @@ module bsg_manycore_tile_compute_array
 
       if (c == subarray_num_tiles_x_p-1) begin: e
         bsg_buf #(
-          .width_p(mesh_link_sif_width_lp)
+          .width_p(manycore_link_sif_width_lp)
           ,.harden_p(1)
         ) lb_e (
           .i(hor_link_out[r][c][E][0])
@@ -259,7 +259,7 @@ module bsg_manycore_tile_compute_array
         );
 
         bsg_buf #(
-          .width_p(mesh_link_sif_width_lp)
+          .width_p(manycore_link_sif_width_lp)
           ,.harden_p(1)
         ) lb_w (
           .i(hor_link_sif_i[E][r][0])
@@ -301,7 +301,7 @@ module bsg_manycore_tile_compute_array
 
         if (c == subarray_num_tiles_x_p-1) begin: cl
           bsg_ruche_buffer #(
-            .width_p(mesh_link_sif_width_lp)
+            .width_p(manycore_link_sif_width_lp)
             ,.ruche_factor_p(ruche_factor_X_p)
             ,.ruche_stage_p(l)
             ,.harden_p(1)
@@ -311,7 +311,7 @@ module bsg_manycore_tile_compute_array
           );
 
           bsg_ruche_buffer #(
-            .width_p(mesh_link_sif_width_lp)
+            .width_p(manycore_link_sif_width_lp)
             ,.ruche_factor_p(ruche_factor_X_p)
             ,.ruche_stage_p(l)
             ,.harden_p(1)
@@ -322,7 +322,7 @@ module bsg_manycore_tile_compute_array
         end
         else begin: cn
           bsg_ruche_buffer #(
-            .width_p(mesh_link_sif_width_lp)
+            .width_p(manycore_link_sif_width_lp)
             ,.ruche_factor_p(ruche_factor_X_p)
             ,.ruche_stage_p(l)
             ,.harden_p(1)
@@ -332,7 +332,7 @@ module bsg_manycore_tile_compute_array
           );
 
           bsg_ruche_buffer #(
-            .width_p(mesh_link_sif_width_lp)
+            .width_p(manycore_link_sif_width_lp)
             ,.ruche_factor_p(ruche_factor_X_p)
             ,.ruche_stage_p(l)
             ,.harden_p(1)

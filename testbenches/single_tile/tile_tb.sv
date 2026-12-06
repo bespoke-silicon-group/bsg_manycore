@@ -70,7 +70,6 @@ module tile_tb
   // The tile's links are mesh links. Horizontal links drop src_y from requests, and the
   // testbench is in the tile's row, so it restores the tile's y. Vertical links drop the
   // destination x, and the testbench is in the tile's column, so it restores the tile's x.
-  `declare_bsg_manycore_mesh_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   bsg_manycore_mesh_link_sif_s [E:W][0:0] hor_link_li, hor_link_lo;
   bsg_manycore_mesh_link_sif_s [S:N] ver_link_li, ver_link_lo;
   for (genvar d = W; d <= E; d++) begin: hl
