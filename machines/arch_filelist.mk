@@ -183,7 +183,6 @@ VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_pod.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_pod_row.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_tile_compute_array.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_tile_compute.sv
-VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_mesh_link_adapter.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_tile_vcache_array.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_tile_vcache.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_hetero_socket.sv

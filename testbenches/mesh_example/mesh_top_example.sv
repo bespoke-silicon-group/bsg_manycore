@@ -134,7 +134,6 @@ module mesh_top_example #(   x_cord_width_p         = "inv"
                        ,.x_cord_width_p(x_cord_width_p)
                        ,.y_cord_width_p(y_cord_width_p)
                        ,.load_id_width_p(load_id_width_p)
-                       ,.proc_link_p(1)
                       ) bmlst_router
                       (        .clk_i
                               ,.reset_i
@@ -152,7 +151,6 @@ module mesh_top_example #(   x_cord_width_p         = "inv"
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
     ,.load_id_width_p(load_id_width_p)
-    ,.proc_link_p(1)
    ) bmlst_proc
    (        .clk_i
            ,.reset_i

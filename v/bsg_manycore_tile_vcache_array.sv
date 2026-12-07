@@ -45,7 +45,7 @@ module bsg_manycore_tile_vcache_array
     //, parameter reset_depth_p = 3
 
     , localparam manycore_link_sif_width_lp =
-      `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
@@ -74,7 +74,7 @@ module bsg_manycore_tile_vcache_array
 
   logic [subarray_num_tiles_x_p-1:0] reset_li, reset_lo;
   wh_link_sif_s [subarray_num_tiles_x_p-1:0][wh_ruche_factor_p-1:0][E:W] wh_link_sif_li, wh_link_sif_lo;
-  bsg_manycore_mesh_link_sif_s [subarray_num_tiles_x_p-1:0][S:N] ver_link_sif_li, ver_link_sif_lo;
+  bsg_manycore_link_sif_s [subarray_num_tiles_x_p-1:0][S:N] ver_link_sif_li, ver_link_sif_lo;
   logic [subarray_num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_li, global_x_lo;
   logic [subarray_num_tiles_x_p-1:0][y_cord_width_p-1:0] global_y_li, global_y_lo;
 

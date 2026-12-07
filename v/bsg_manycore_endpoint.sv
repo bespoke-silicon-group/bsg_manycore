@@ -58,6 +58,14 @@ module bsg_manycore_endpoint
   assign link_sif_in = link_sif_i;
   assign link_sif_o = link_sif_out;
 
+  // The link from the router is a column link, so an incoming request has no
+  // x_cord: the endpoint is its destination and does not read it. The link to
+  // the router is a row link, so an outgoing request leaves out src_y_cord, and
+  // the router puts its own y back (bsg_manycore_defines.svh).
+  wire [x_cord_width_p-1:0] no_x_cord = '0;
+  wire [packet_width_lp-1:0] packet_li =
+    `bsg_manycore_col_link_fwd_unpack(link_sif_in.fwd.data, no_x_cord, x_cord_width_p, y_cord_width_p);
+
    // ----------------------------------------------------------------------------------------
    // Handle incoming request packets
    // ----------------------------------------------------------------------------------------
@@ -73,7 +81,7 @@ module bsg_manycore_endpoint
       ,.reset_i(reset_i)
 
       ,.v_i           (link_sif_in.fwd.v)
-      ,.data_i        (link_sif_in.fwd.data)
+      ,.data_i        (packet_li)
       ,.ready_param_o (link_sif_out.fwd.ready_and_rev)
 
 
@@ -93,7 +101,7 @@ module bsg_manycore_endpoint
    // Handle outgoing request packets
    // ----------------------------------------------------------------------------------------
    assign link_sif_out.fwd.v     = packet_v_i;
-   assign link_sif_out.fwd.data  = packet_i;
+   assign link_sif_out.fwd.data  = `bsg_manycore_row_link_fwd_pack(packet_i, x_cord_width_p, y_cord_width_p);
    assign packet_credit_or_ready_o         = link_sif_in.fwd.ready_and_rev;
 
    // ----------------------------------------------------------------------------------------

@@ -64,7 +64,7 @@ module bsg_manycore_pod_row
     , localparam wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
     , manycore_link_sif_width_lp =
-      `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
     // horizontal links per row on each side: the neighbor link, and one ruche link
     , edge_links_lp = (ruche_factor_X_p > 0) ? 2 : 1
 
@@ -104,10 +104,10 @@ module bsg_manycore_pod_row
 
 
   // Instantiate pods
-  bsg_manycore_mesh_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_li;
-  bsg_manycore_mesh_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_lo;
-  bsg_manycore_mesh_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_li;
-  bsg_manycore_mesh_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_li;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_lo;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_lo;
   wh_link_sif_s [num_pods_x_p-1:0][S:N][E:W][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [num_pods_x_p-1:0][S:N][E:W][wh_ruche_factor_p-1:0] wh_link_sif_lo;
   logic [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_li, hor_barrier_link_lo;

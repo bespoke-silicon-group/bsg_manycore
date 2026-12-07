@@ -65,34 +65,37 @@ module tile_tb
   always #5 clk = ~clk;
   logic reset = 1;
 
-  bsg_manycore_link_sif_s [S:W] link_li, link_lo;
+  // The testbench plays the tile's neighbors on whole packets (link_li, link_lo). A request
+  // on the tile's links leaves out one coordinate (bsg_manycore_defines.svh): src_y on W/E,
+  // which the testbench restores with the tile's y, as it is in the tile's row; x_cord on
+  // N/S, restored with the tile's x, as it is in the tile's column.
+  `declare_bsg_ready_and_link_sif_s(`bsg_manycore_packet_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p), tb_fwd_link_s);
+  typedef struct packed {
+    tb_fwd_link_s fwd;
+    bsg_manycore_rev_link_sif_s rev;
+  } tb_link_s;
+  tb_link_s [S:W] link_li, link_lo;
 
-  // The tile's links are mesh links. Horizontal links drop src_y from requests, and the
-  // testbench is in the tile's row, so it restores the tile's y. Vertical links drop the
-  // destination x, and the testbench is in the tile's column, so it restores the tile's x.
-  bsg_manycore_mesh_link_sif_s [E:W][0:0] hor_link_li, hor_link_lo;
-  bsg_manycore_mesh_link_sif_s [S:N] ver_link_li, ver_link_lo;
-  for (genvar d = W; d <= E; d++) begin: hl
-    bsg_manycore_mesh_link_adapter #(
-      .addr_width_p(addr_width_p), .data_width_p(data_width_p)
-      ,.x_cord_width_p(x_cord_width_p), .y_cord_width_p(y_cord_width_p)
-      ,.hor_not_ver_p(1)
-    ) adapter (
-      .clk_i(clk), .reset_i(reset), .my_cord_i(my_gy)
-      ,.link_i(link_li[d]), .link_o(link_lo[d])
-      ,.mesh_link_i(hor_link_lo[d][0]), .mesh_link_o(hor_link_li[d][0])
-    );
-  end
-  for (genvar d = int'(N); d <= S; d++) begin: vl
-    bsg_manycore_mesh_link_adapter #(
-      .addr_width_p(addr_width_p), .data_width_p(data_width_p)
-      ,.x_cord_width_p(x_cord_width_p), .y_cord_width_p(y_cord_width_p)
-      ,.hor_not_ver_p(0)
-    ) adapter (
-      .clk_i(clk), .reset_i(reset), .my_cord_i(my_gx)
-      ,.link_i(link_li[d]), .link_o(link_lo[d])
-      ,.mesh_link_i(ver_link_lo[d]), .mesh_link_o(ver_link_li[d])
-    );
+  bsg_manycore_link_sif_s [S:W] tile_link_li, tile_link_lo;
+  for (genvar d = W; d <= S; d++) begin: l
+    assign tile_link_li[d].fwd.v = link_li[d].fwd.v;
+    assign tile_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
+    assign tile_link_li[d].rev = link_li[d].rev;
+    assign link_lo[d].fwd.v = tile_link_lo[d].fwd.v;
+    assign link_lo[d].fwd.ready_and_rev = tile_link_lo[d].fwd.ready_and_rev;
+    assign link_lo[d].rev = tile_link_lo[d].rev;
+    if (d == W || d == E) begin: row
+      assign tile_link_li[d].fwd.data =
+        `bsg_manycore_row_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+      assign link_lo[d].fwd.data =
+        `bsg_manycore_row_link_fwd_unpack(tile_link_lo[d].fwd.data, my_gy, x_cord_width_p, y_cord_width_p);
+    end
+    else begin: col
+      assign tile_link_li[d].fwd.data =
+        `bsg_manycore_col_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+      assign link_lo[d].fwd.data =
+        `bsg_manycore_col_link_fwd_unpack(tile_link_lo[d].fwd.data, my_gx, x_cord_width_p, y_cord_width_p);
+    end
   end
 
   bsg_manycore_tile_compute #(
@@ -118,10 +121,10 @@ module tile_tb
     .clk_i(clk)
     ,.reset_i(reset)
     ,.reset_o()
-    ,.ver_link_i(ver_link_li)
-    ,.ver_link_o(ver_link_lo)
-    ,.hor_link_i(hor_link_li)
-    ,.hor_link_o(hor_link_lo)
+    ,.ver_link_i(tile_link_li[S:N])
+    ,.ver_link_o(tile_link_lo[S:N])
+    ,.hor_link_i(tile_link_li[E:W])
+    ,.hor_link_o(tile_link_lo[E:W])
     ,.ver_barrier_link_i('0)
     ,.ver_barrier_link_o()
     ,.hor_barrier_link_i('0)

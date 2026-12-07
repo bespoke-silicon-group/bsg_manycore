@@ -45,7 +45,7 @@ module bsg_manycore_tile_vcache
     , y_subcord_width_lp = `BSG_SAFE_CLOG2(num_tiles_y_p)
 
     , manycore_link_sif_width_lp =
-      `bsg_manycore_mesh_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
@@ -147,23 +147,10 @@ module bsg_manycore_tile_vcache
     ,.global_y_i(global_y_r)
   );
 
-  for (genvar d = int'(N); d <= S; d++) begin: vl
-    bsg_manycore_mesh_link_adapter #(
-      .addr_width_p(addr_width_p)
-      ,.data_width_p(data_width_p)
-      ,.x_cord_width_p(x_cord_width_p)
-      ,.y_cord_width_p(y_cord_width_p)
-      ,.hor_not_ver_p(0)
-    ) adapter (
-      .clk_i(clk_i)
-      ,.reset_i(reset_r)
-      ,.my_cord_i(global_x_r)
-      ,.link_i(link_sif_lo[d])
-      ,.link_o(link_sif_li[d])
-      ,.mesh_link_i(ver_link_sif_i[d])
-      ,.mesh_link_o(ver_link_sif_o[d])
-    );
-  end
+  assign ver_link_sif_o[S] = link_sif_lo[S];
+  assign link_sif_li[S] = ver_link_sif_i[S];
+  assign ver_link_sif_o[N] = link_sif_lo[N];
+  assign link_sif_li[N] = ver_link_sif_i[N];
 
   assign link_sif_li[E] = '0;
   assign link_sif_li[W] = '0;
