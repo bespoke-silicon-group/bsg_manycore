@@ -23,6 +23,19 @@ VCS_FGP_THREADS ?= 0
 # single-threaded ones.
 VERILATOR_SIM_THREADS ?= 1
 
+# VERILATOR_HIERARCHICAL=true runs <machine>/simsc-hier, the default
+# simulator built with hierarchical Verilation (see machines/Makefile.verilator),
+# instead of the flat simsc. It is single-threaded; WAVE, TRACE, PC_HIST and
+# COVERAGE runs use the flat simulators.
+VERILATOR_HIERARCHICAL ?= false
+ifeq ($(BSG_PLATFORM),verilator)
+ifneq ($(VERILATOR_HIERARCHICAL),true)
+ifneq ($(VERILATOR_HIERARCHICAL),false)
+$(error VERILATOR_HIERARCHICAL must be true or false, not '$(VERILATOR_HIERARCHICAL)')
+endif
+endif
+endif
+
 # BSG_SIM_CPUS=<cpu>,<cpu>,... runs the simulator on those CPUs (Linux), with
 # its threads pinned one to each CPU, in order. software/spmd's make regress
 # sets it for every test (software/py/sim_cpus.py).
@@ -80,8 +93,14 @@ ifeq ($(COVERAGE),0)
   BSG_SIM_EXE = $(BSG_MACHINE_PATH)/$(BSG_SIM_BASE)
   ifeq ($(BSG_PLATFORM),verilator)
   ifneq ($(VERILATOR_SIM_THREADS),1)
+  ifeq ($(VERILATOR_HIERARCHICAL),true)
+    $(error VERILATOR_HIERARCHICAL=true builds a single-threaded simulator; it cannot be used with VERILATOR_SIM_THREADS)
+  endif
     BSG_SIM_EXE = $(BSG_MACHINE_PATH)/$(BSG_SIM_BASE)-t$(VERILATOR_SIM_THREADS)
     BSG_SIM_THREADS = $(VERILATOR_SIM_THREADS)
+  endif
+  ifeq ($(VERILATOR_HIERARCHICAL),true)
+    BSG_SIM_EXE = $(BSG_MACHINE_PATH)/$(BSG_SIM_BASE)-hier
   endif
   endif
 else
