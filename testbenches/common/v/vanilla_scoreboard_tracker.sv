@@ -13,6 +13,9 @@ module vanilla_scoreboard_tracker
    ,input flush
    ,input stall_all
    ,input stall_id
+   // dual issue: the first of two instructions in ID has left already, or leaves by itself
+   ,input id_first_done_r
+   ,input id_first_only
 
    ,input [data_width_p-1:0] rs1_val_to_exe
    ,input [RV32_Iimm_width_gp-1:0] mem_addr_op2
@@ -70,6 +73,10 @@ module vanilla_scoreboard_tracker
 
 
 
+  // The instruction in id_r leaves ID in this cycle: alone, with the second of a pair, or
+  // ahead of the second (dual issue), but not again when the second leaves after it.
+  wire id_first_issue = ~stall_all & ~flush & ~id_first_done_r & (~stall_id | id_first_only);
+
   // remote/local scoreboard tracking
   vanilla_isb_info_s [RV32_reg_els_gp-1:0] int_sb_r;
   vanilla_fsb_info_s [RV32_reg_els_gp-1:0] float_sb_r;
@@ -84,42 +91,42 @@ module vanilla_scoreboard_tracker
       // int sb
       for (integer i = 0; i < RV32_reg_els_gp; i++) begin
         // idiv
-        if (~stall_id & ~stall_all & ~flush & id_r.decode.is_idiv_op & (id_rd == i)) begin
+        if (id_first_issue & id_r.decode.is_idiv_op & (id_rd == i)) begin
           int_sb_r[i].idiv <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
           int_sb_r[i].idiv <= 1'b0;
         end
         // remote ld dram
-        if (~stall_id & ~stall_all & ~flush & remote_ld_dram_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_ld_dram_in_id & (id_rd == i)) begin
           int_sb_r[i].remote_dram_load <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
           int_sb_r[i].remote_dram_load <= 1'b0;
         end
         // remote ld global
-        if (~stall_id & ~stall_all & ~flush & remote_ld_global_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_ld_global_in_id & (id_rd == i)) begin
           int_sb_r[i].remote_global_load <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
           int_sb_r[i].remote_global_load <= 1'b0;
         end
         // remote ld group
-        if (~stall_id & ~stall_all & ~flush & remote_ld_group_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_ld_group_in_id & (id_rd == i)) begin
           int_sb_r[i].remote_group_load <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
           int_sb_r[i].remote_group_load <= 1'b0;
         end
         // remote amo dram
-        if (~stall_id & ~stall_all & ~flush & remote_amo_dram_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_amo_dram_in_id & (id_rd == i)) begin
           int_sb_r[i].remote_dram_amo <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
           int_sb_r[i].remote_dram_amo <= 1'b0;
         end
         // remote seq ld dram
-        if (~stall_id & ~stall_all & ~flush & remote_seq_ld_dram_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_seq_ld_dram_in_id & (id_rd == i)) begin
           int_sb_r[i].remote_dram_seq_load <= 1'b1;
         end
         else if (int_sb_clear & (int_sb_clear_id == i)) begin
@@ -130,35 +137,35 @@ module vanilla_scoreboard_tracker
       // float sb
       for (integer i = 0; i < RV32_reg_els_gp; i++) begin
         // fdiv, fsqrt
-        if (~stall_id & ~stall_all & ~flush & (id_r.decode.is_fp_op & (id_r.fp_decode.is_fdiv_op | id_r.fp_decode.is_fsqrt_op)) & (id_rd == i)) begin
+        if (id_first_issue & (id_r.decode.is_fp_op & (id_r.fp_decode.is_fdiv_op | id_r.fp_decode.is_fsqrt_op)) & (id_rd == i)) begin
           float_sb_r[i].fdiv_fsqrt <= 1'b1;
         end
         else if (float_sb_clear & (float_sb_clear_id == i)) begin
           float_sb_r[i].fdiv_fsqrt <= 1'b0;
         end
         // remote flw dram
-        if (~stall_id & ~stall_all & ~flush & remote_flw_dram_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_flw_dram_in_id & (id_rd == i)) begin
           float_sb_r[i].remote_dram_load <= 1'b1;
         end
         else if (float_sb_clear & (float_sb_clear_id == i)) begin
           float_sb_r[i].remote_dram_load <= 1'b0;
         end
         // remote flw global
-        if (~stall_id & ~stall_all & ~flush & remote_flw_global_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_flw_global_in_id & (id_rd == i)) begin
           float_sb_r[i].remote_global_load <= 1'b1;
         end
         else if (float_sb_clear & (float_sb_clear_id == i)) begin
           float_sb_r[i].remote_global_load <= 1'b0;
         end
         // remote flw group
-        if (~stall_id & ~stall_all & ~flush & remote_flw_group_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_flw_group_in_id & (id_rd == i)) begin
           float_sb_r[i].remote_group_load <= 1'b1;
         end
         else if (float_sb_clear & (float_sb_clear_id == i)) begin
           float_sb_r[i].remote_group_load <= 1'b0;
         end
         // remote seq flw dram
-        if (~stall_id & ~stall_all & ~flush & remote_seq_flw_dram_in_id & (id_rd == i)) begin
+        if (id_first_issue & remote_seq_flw_dram_in_id & (id_rd == i)) begin
           float_sb_r[i].remote_dram_seq_load <= 1'b1;
         end
         else if (float_sb_clear & (float_sb_clear_id == i)) begin

@@ -170,6 +170,7 @@ VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/mcsr.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/fpu_fdiv_fsqrt.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/fpu_fmin_fmax.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/icache.sv
+VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/dual_issue_pair.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/idiv.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/load_packer.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/vanilla_bean/lsu.sv

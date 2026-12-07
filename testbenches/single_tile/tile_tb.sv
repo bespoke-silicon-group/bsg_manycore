@@ -500,6 +500,7 @@ module tile_tb_trace
   (input clk_i, input reset_i
   ,input int_rf_wen, input [4:0] int_rf_waddr, input [31:0] int_rf_wdata
   ,input float_rf_wen, input [4:0] float_rf_waddr, input [32:0] float_rf_wdata
+  ,input float_rf_w2en, input [4:0] float_rf_w2addr, input [32:0] float_rf_w2data
   ,input exe_valid, input stall_all, input stall_id, input flush, input [31:0] exe_pc_plus4, input [31:0] exe_instr
   ,input irq_entered, input mret_called, input [21:0] npc_r, input [21:0] mepc_r
   ,input int_force, input float_force);
@@ -511,6 +512,9 @@ module tile_tb_trace
     if (exe_valid && !stall_all) $display("[EXE] c=%0d pc=%h instr=%h", c, exe_pc_plus4 - 4, exe_instr);
     if (int_rf_wen && int_rf_waddr != 0) $display("[WB] c=%0d x%0d <= %h", c, int_rf_waddr, int_rf_wdata);
     if (float_rf_wen) $display("[FWB] c=%0d f%0d <= %h", c, float_rf_waddr, float_rf_wdata);
+    // the second write port; if both ports write one register, the first one wins
+    if (float_rf_w2en && !(float_rf_wen && float_rf_waddr == float_rf_w2addr))
+      $display("[FWB] c=%0d f%0d <= %h", c, float_rf_w2addr, float_rf_w2data);
     if (irq_entered) $display("[IRQ] c=%0d mepc<=%h", c, {npc_r, 2'b00});
     if (mret_called) $display("[MRET] c=%0d to %h", c, {mepc_r, 2'b00});
     if (int_force) $display("[FORCE] c=%0d int", c);
@@ -522,6 +526,11 @@ bind vanilla_core tile_tb_trace tile_tb_trace_i
   (.clk_i(clk_i), .reset_i(reset_i)
   ,.int_rf_wen(int_rf_wen), .int_rf_waddr(int_rf_waddr), .int_rf_wdata(int_rf_wdata)
   ,.float_rf_wen(float_rf_wen), .float_rf_waddr(float_rf_waddr), .float_rf_wdata(float_rf_wdata)
+`ifdef TILE_TB_FP_W2
+  ,.float_rf_w2en(float_rf_w2en), .float_rf_w2addr(float_rf_w2addr), .float_rf_w2data(float_rf_w2data)
+`else // RTL with one write port
+  ,.float_rf_w2en(1'b0), .float_rf_w2addr(5'b0), .float_rf_w2data(33'b0)
+`endif
   ,.exe_valid(exe_r.valid), .stall_all(stall_all), .stall_id(stall_id), .flush(flush)
   ,.exe_pc_plus4(exe_r.pc_plus4), .exe_instr(exe_r.instruction)
   ,.irq_entered(mcsr_interrupt_entered_li), .mret_called(mcsr_mret_called_li), .npc_r(npc_r), .mepc_r(mepc_r)

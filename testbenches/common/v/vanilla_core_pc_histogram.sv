@@ -69,6 +69,9 @@ module vanilla_core_pc_histogram
    , input [reg_addr_width_lp-1:0] float_sb_clear_id
 
    , input id_signals_s id_r
+   , input id_fp_signals_s id_fp
+   , input id_first_done_r
+   , input id_first_only
    , input exe_signals_s exe_r
    , input fp_exe_ctrl_signals_s fp_exe_ctrl_r
 
@@ -85,7 +88,8 @@ module vanilla_core_pc_histogram
     end
     else begin
       if (~stall_all & ~stall_id) begin
-        fp_exe_pc_r <= id_pc;
+        // with dual issue, the FP instruction is the second of two in ID, unless the first one has left
+        fp_exe_pc_r <= (id_r.dual & ~id_first_done_r) ? (id_pc + 'd4) : id_pc;
       end
     end
   end
@@ -241,11 +245,16 @@ module vanilla_core_pc_histogram
 
   always @(negedge clk_i) begin
     if (~reset_i) begin
-      if (instr_inc) begin
-        vanilla_core_pc_hist_increment(pc_hist_vptr, exe_pc, e_instr);
-      end
-      else if (fp_instr_inc) begin
-        vanilla_core_pc_hist_increment(pc_hist_vptr, fp_exe_pc_r, e_fp_instr);
+      // with dual issue, both can happen in one cycle
+      if (instr_inc | fp_instr_inc) begin
+        if (instr_inc) begin
+          vanilla_core_pc_hist_increment(pc_hist_vptr, exe_pc, e_instr);
+          // the ADDI of a pointer bump (dual issue level 4), one word after its load or store
+          if (exe_r.bump) vanilla_core_pc_hist_increment(pc_hist_vptr, exe_pc + 'd4, e_instr);
+        end
+        if (fp_instr_inc) begin
+          vanilla_core_pc_hist_increment(pc_hist_vptr, fp_exe_pc_r, e_fp_instr);
+        end
       end
       else if ( exe_r.icache_miss) begin
         vanilla_core_pc_hist_increment(pc_hist_vptr,  exe_pc,  e_icache_miss);

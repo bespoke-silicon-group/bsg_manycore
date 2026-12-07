@@ -234,6 +234,15 @@ typedef struct packed {
 } fcsr_s;
 
 
+// Dual issue: ID can hold two instructions, an integer instruction and the FP instruction
+// after it. This is the instruction that the FP side of ID works on (FP regfile, FP scoreboard,
+// FP forwarding, FP_EXE): the second one of the two, or else the only one.
+typedef struct packed
+{
+    instruction_s                      instruction;
+    decode_s                           decode;
+} id_fp_signals_s;
+
 // Instruction decode stage signals
 typedef struct packed
 {
@@ -241,6 +250,8 @@ typedef struct packed
     logic [RV32_reg_data_width_gp-1:0] pred_or_jump_addr; // Jump target PC
     instruction_s                      instruction;       // Instruction being executed
     decode_s                           decode;            // Decode signals
+    logic                              dual;              // two instructions (dual issue)
+    id_fp_signals_s                    fp;
     fp_decode_s                        fp_decode;
     logic                              icache_miss;
     logic                              valid;             // valid instruction in ID
@@ -254,6 +265,11 @@ typedef struct packed
     logic [RV32_reg_data_width_gp-1:0] pred_or_jump_addr; // Jump target PC
     instruction_s                      instruction;       // Instruction being executed
     decode_s                           decode;            // Decode signals
+    logic                              dual;              // the next instruction is in FP_EXE (dual issue)
+    // Dual issue level 4: an FLW or FSW with the ADDI that bumps its pointer. 'instruction' is
+    // the ADDI, which the ALU runs, and 'decode' the load or store's, which writes rd as well.
+    logic                              bump;
+    logic [RV32_reg_addr_width_gp-1:0] load_rd;           // the load's destination ('instruction.rd' but in a bump)
     logic [RV32_reg_data_width_gp-1:0] rs1_val;           // RF output data from RS1 address
     logic [RV32_reg_data_width_gp-1:0] rs2_val;           // RF output data from RS2 address
                                                           // CSR instructions use this register for loading CSR vals
@@ -268,6 +284,7 @@ typedef struct packed
 // Memory stage signals
 typedef struct packed {
     logic [RV32_reg_addr_width_gp-1:0] rd_addr;
+    logic [RV32_reg_addr_width_gp-1:0] frd_addr;          // an FLW's destination (rd_addr but in a bump, level 4)
     logic write_rd;
     logic write_frd;
     logic is_byte_op;

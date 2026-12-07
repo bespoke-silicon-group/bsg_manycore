@@ -1,0 +1,66 @@
+
+obj/l2_norm_main.sifive-7-series.o:     file format elf32-littleriscv
+
+
+Disassembly of section .text.startup:
+
+00000000 <main>:
+   0:	ff010113          	addi	x2,x2,-16
+   4:	00112623          	sw	x1,12(x2)
+   8:	00812423          	sw	x8,8(x2)
+   c:	00000097          	auipc	x1,0x0
+  10:	000080e7          	jalr	x1,0(x1) # c <main+0xc>
+  14:	000016b7          	lui	x13,0x1
+  18:	000007b7          	lui	x15,0x0
+  1c:	00078793          	addi	x15,x15,0 # 0 <main>
+  20:	80068693          	addi	x13,x13,-2048 # 800 <a>
+  24:	00000737          	lui	x14,0x0
+  28:	00d786b3          	add	x13,x15,x13
+  2c:	f0000753          	fmv.w.x	f14,x0
+  30:	00070713          	addi	x14,x14,0 # 0 <main>
+
+00000034 <.L2>:
+  34:	0007a787          	flw	f15,0(x15)
+  38:	00478793          	addi	x15,x15,4
+  3c:	00072687          	flw	f13,0(x14)
+  40:	00470713          	addi	x14,x14,4
+  44:	08d7f7d3          	fsub.s	f15,f15,f13
+  48:	70f7f743          	fmadd.s	f14,f15,f15,f14
+  4c:	fed794e3          	bne	x15,x13,34 <.L2>
+  50:	580777d3          	fsqrt.s	f15,f14
+  54:	00000537          	lui	x10,0x0
+  58:	00050513          	addi	x10,x10,0 # 0 <main>
+  5c:	e0078453          	fmv.x.w	x8,f15
+  60:	00000097          	auipc	x1,0x0
+  64:	000080e7          	jalr	x1,0(x1) # 60 <.L2+0x2c>
+  68:	00000537          	lui	x10,0x0
+  6c:	00040593          	addi	x11,x8,0
+  70:	00050513          	addi	x10,x10,0 # 0 <main>
+  74:	00000097          	auipc	x1,0x0
+  78:	000080e7          	jalr	x1,0(x1) # 74 <.L2+0x40>
+  7c:	4b8fa7b7          	lui	x15,0x4b8fa
+  80:	4010f737          	lui	x14,0x4010f
+  84:	03678793          	addi	x15,x15,54 # 4b8fa036 <a+0x4b8f9836>
+  88:	02f40263          	beq	x8,x15,ac <.L9>
+  8c:	000007b7          	lui	x15,0x0
+  90:	000006b7          	lui	x13,0x0
+  94:	0007a783          	lw	x15,0(x15) # 0 <main>
+  98:	0006a683          	lw	x13,0(x13) # 0 <main>
+  9c:	01079793          	slli	x15,x15,0x10
+  a0:	00d787b3          	add	x15,x15,x13
+  a4:	acf72c23          	sw	x15,-1320(x14) # 4010ead8 <a+0x4010e2d8>
+
+000000a8 <.L5>:
+  a8:	0000006f          	jal	x0,a8 <.L5>
+
+000000ac <.L9>:
+  ac:	000007b7          	lui	x15,0x0
+  b0:	000006b7          	lui	x13,0x0
+  b4:	0007a783          	lw	x15,0(x15) # 0 <main>
+  b8:	0006a683          	lw	x13,0(x13) # 0 <main>
+  bc:	01079793          	slli	x15,x15,0x10
+  c0:	00d787b3          	add	x15,x15,x13
+  c4:	acf72823          	sw	x15,-1328(x14)
+
+000000c8 <.L4>:
+  c8:	0000006f          	jal	x0,c8 <.L4>

@@ -127,6 +127,8 @@ class Gen:
         self.fpool = self.r.sample(range(32), self.r.choice([3, 5, 8]))
         self.icold = [x for x in cand if x not in self.ipool and x not in (1, 5)][:4]
         self.fcold = [f for f in range(32) if f not in self.fpool][:4]
+        self.avoid = ()          # FP registers that fsrc and fdst must not pick (behind an FLW in a pair)
+        self.force_dst = None    # the FP register that fdst must pick
         self.protected = set()
         self.uid = 0
         self.funcs = []     # (label, link)
@@ -144,8 +146,11 @@ class Gen:
         c = [x for x in self.ipool if x not in self.protected]
         if self.r.random() < 0.06: return 0
         return self.r.choice(c)
-    def fsrc(self): return self.r.choice(self.fpool)
-    def fdst(self): return self.r.choice(self.fpool)
+    def fsrc(self):
+        return self.r.choice([f for f in self.fpool if f not in self.avoid] if self.avoid else self.fpool)
+    def fdst(self):
+        if self.force_dst is not None: return self.force_dst
+        return self.r.choice([f for f in self.fpool if f not in self.avoid] if self.avoid else self.fpool)
     def rm(self): return self.r.choice([0, 0, 1, 2, 3, 4, 7, 7])
     def off(self, align):
         return self.r.randrange(-128, 128, align)
@@ -249,8 +254,11 @@ class Gen:
         elif k < 0.80: self.s_lstore()
         elif k < 0.90: self.s_rload()
         else: self.s_rstore()
-    def fp_side(self):
+    def fp_side(self, avoid=(), dst=None):
+        # (avoid: FP registers that the instruction neither reads nor writes; dst: its destination)
+        self.avoid, self.force_dst = avoid, dst
         self.r.choice([self.s_fp_arith, self.s_fp_arith, self.s_fp_fma, self.s_fp_misc])()
+        self.avoid, self.force_dst = (), None
     def s_pair(self):
         self.int_side(); self.fp_side()
     def s_pair_run(self):
@@ -263,7 +271,7 @@ class Gen:
         if k == 0: self.s_mul(); self.fp_side()
         elif k == 1: self.s_div(); self.fp_side()
         elif k == 2: self.s_flw(); self.fp_side()
-        elif k == 3: self.s_fsw(); self.fp_side()
+        elif k == 3: self.s_fsw(); self.s_fp_fma()     # (any other FP instruction pairs at level 3)
         elif k == 4: self.s_csr(); self.fp_side()
         elif k == 5: self.int_side(); self.s_fp_cvt()
         elif k == 6: self.int_side(); self.s_fdiv()
@@ -283,8 +291,12 @@ class Gen:
             else:
                 self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), g, f, self.fsrc()))
             f = g
-    def fp_use(self, f):
-        # FP-side instruction that reads f in a chosen operand position
+    def fp_use(self, f, avoid=()):
+        # FP-side instruction that reads f in a chosen operand position (and does not touch avoid)
+        self.avoid = avoid
+        self.fp_use_(f)
+        self.avoid = ()
+    def fp_use_(self, f):
         r = self.r
         k = r.randrange(6)
         if k < 3:
@@ -311,11 +323,252 @@ class Gen:
             r.choice([self.s_alu_imm, self.s_alu_rr, self.s_lload, self.s_lstore])()
         self.int_side()
         self.fp_use(f)
+    # ---- FLW pairs: an FLW directly followed by an FP-side instruction that neither reads nor
+    # writes the register that the FLW loads. A core with dual issue for FLW issues the two
+    # together, and they write the FP regfile in the same cycle.
+    def fother(self, *avoid):
+        return self.r.choice([f for f in self.fpool if f not in avoid])
+    def flw(self, f, base=None):
+        self.p.emit(I(LOADFP, 2, f, base if base is not None else self.r.choice([2, 2, 2, 3]), self.off(4)))
+    def fp_free(self, f):
+        # FP-side instruction that does not touch f
+        self.fp_side(avoid=(f,))
+    def fp_reads(self, g, f):
+        # FP-side instruction that reads g in one operand position and does not touch f
+        self.fp_use(g, avoid=(f,))
+    def s_flw_pair(self):
+        f = self.fdst()
+        self.flw(f); self.fp_free(f)
+    def s_flw_pair_run(self):
+        # back-to-back FLW pairs, as a scheduled loop body would have; an FP instruction may
+        # read what one of the last three FLWs loaded
+        r = self.r
+        loaded = []
+        for _ in range(r.randrange(2, 7)):
+            f = self.fdst()
+            self.flw(f)
+            c = [x for x in loaded[-3:] if x != f]
+            if c and r.random() < 0.6: self.fp_reads(r.choice(c), f)
+            else: self.fp_free(f)
+            loaded.append(f)
+    def s_flw_near(self):
+        # looks like an FLW pair, but the FP instruction reads or writes what the FLW loads
+        f = self.fdst()
+        self.flw(f)
+        if self.r.random() < 0.7: self.fp_use(f)
+        else: self.fp_side(dst=f)
+    def s_flw_waw(self):
+        # a slow write to f (FDIV, or a load from the DRAM) is on its way when an FLW pair loads
+        # f again: the FLW has to wait for it
+        r = self.r
+        f = self.fdst()
+        if r.random() < 0.5: self.p.emit(R(OPFP, self.rm(), 0x0c, f, self.fsrc(), self.fsrc()))
+        else: self.flw(f, 3)
+        for _ in range(r.randrange(0, 3)): r.choice([self.s_alu_imm, self.s_alu_rr, self.s_lstore])()
+        self.flw(f)
+        self.fp_free(f)
+    def s_flw_pair_use(self):
+        # an FLW pair, and 0 to 3 instructions later something that needs what one of the two
+        # wrote: an FP instruction (forwarded from either write port), an FSW (never forwarded),
+        # or another write to that register
+        r = self.r
+        f = self.fdst()
+        g = self.fother(f)
+        self.flw(f)
+        self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), g, self.fother(f), self.fother(f)))
+        if r.random() < 0.25:
+            # reads both at once
+            self.p.emit(R(OPFP, self.rm(), 0x00, self.fdst(), f, g))
+            return
+        for _ in range(r.randrange(0, 4)): r.choice([self.s_alu_imm, self.s_alu_rr, self.s_lload, self.s_lstore])()
+        x = r.choice([f, g])
+        k = r.randrange(6)
+        if k == 0: self.fp_use(x)
+        elif k == 1: self.int_side(); self.fp_use(x)
+        elif k == 2:
+            h = self.fother(x)
+            self.flw(h); self.fp_reads(x, h)
+        elif k == 3: self.p.emit(S(STOREFP, 2, 2, x, self.off(4)))
+        elif k == 4: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), x, self.fsrc(), self.fsrc()))
+        else: self.flw(x); self.fp_free(x)
+
+    # ---- FSW pairs: an FSW directly followed by an FP-side instruction that is not an FMA. A core
+    # with dual issue for FSW (level 3) issues the two together; the FSW reads what it stores
+    # through the third read port of the FP regfile, and waits for it on the integer side.
+    def fsw(self, f, base=None):
+        self.p.emit(S(STOREFP, 2, base if base is not None else self.r.choice([2, 2, 2, 3]), f, self.off(4)))
+    def fp_side_nf(self, avoid=(), dst=None):
+        # an FP-side instruction that is not an FMA
+        self.avoid, self.force_dst = avoid, dst
+        self.r.choice([self.s_fp_arith, self.s_fp_arith, self.s_fp_misc])()
+        self.avoid, self.force_dst = (), None
+    def fp_use_nf(self, f):
+        # an FP-side instruction that is not an FMA and reads f
+        r = self.r
+        a, b = r.choice([(f, self.fsrc()), (self.fsrc(), f), (f, f)])
+        if r.random() < 0.7: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), self.fdst(), a, b))
+        else: self.p.emit(R(OPFP, r.choice([0, 1, 2]), 0x10, self.fdst(), a, b))
+    def s_fsw_pair(self):
+        self.fsw(self.fsrc()); self.fp_side_nf()
+    def s_fsw_pair_run(self):
+        # back-to-back FSW pairs, as the end of a scheduled loop body would have: each FSW stores
+        # what the FP instruction of one of the three pairs before computed
+        r = self.r
+        made = [self.fsrc()]
+        for _ in range(r.randrange(2, 7)):
+            self.fsw(r.choice(made[-3:]))
+            g = self.fdst()
+            self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), g, self.fsrc(), self.fsrc()))
+            made.append(g)
+    def s_fsw_war(self):
+        # the FP instruction of an FSW pair writes what the FSW stores
+        f = self.fsrc()
+        self.fsw(f); self.fp_side_nf(dst=f)
+    def s_fsw_produce(self):
+        # what an FSW pair stores is written 0 to 3 instructions before, by an FLW from DMEM or
+        # the DRAM, an FP instruction (alone or in a pair), an FDIV or a move from an integer
+        # register: the FSW has to wait for it, and its FP instruction with it
+        r = self.r
+        f = self.fdst()
+        k = r.randrange(7)
+        if k < 2: self.flw(f, 2)
+        elif k == 2: self.flw(f, 3)
+        elif k == 3: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), f, self.fsrc(), self.fsrc()))
+        elif k == 4: self.int_side(); self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), f, self.fsrc(), self.fsrc()))
+        elif k == 5: self.p.emit(R(OPFP, self.rm(), 0x0c, f, self.fsrc(), self.fsrc()))
+        else: self.p.fmv_w_x(f, self.src())
+        for _ in range(r.choice([0, 0, 1, 2, 3])):
+            r.choice([self.s_alu_imm, self.s_alu_rr, self.s_lload, self.s_lstore])()
+        self.fsw(f)
+        if r.random() < 0.3: self.fp_use_nf(f)       # reads it too
+        else: self.fp_side_nf()
+    def s_fsw_alone(self):
+        # the FSW of a pair can go and its FP instruction waits (for an FP result just computed,
+        # an FDIV or a load from the DRAM): the FSW leaves ID by itself
+        r = self.r
+        g = self.fdst()
+        k = r.randrange(3)
+        if k == 0: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), g, self.fsrc(), self.fsrc()))
+        elif k == 1: self.p.emit(R(OPFP, self.rm(), 0x0c, g, self.fsrc(), self.fsrc()))
+        else: self.flw(g, 3)
+        self.fsw(self.fother(g)); self.fp_use_nf(g)
+
+    # ---- pointer bumps (level 4): an FLW or FSW, and right behind it an ADDI on the same base
+    # register. A core with dual issue for them issues the two together, as one entry in EXE.
+    # The pointer is x25 (the scratch register of the AMO, LR and jump snippets), set up within
+    # the windows around x2 (DMEM) and x3 (DRAM), and kept there: at most 96 bytes away, so that
+    # an offset of 24 more reaches no further than the other snippets do.
+    def bump_setup(self):
+        at = self.r.randrange(-64, 64, 4)
+        self.p.addi(25, self.r.choice([2, 2, 3]), at)
+        return at
+    def bump_mem(self, f=None, store=None):
+        # an FLW or FSW off x25; returns the FP register it loads or stores
+        r = self.r
+        k = r.randrange(-24, 28, 4)
+        if store is None: store = r.random() < 0.4
+        f = f if f is not None else (self.fsrc() if store else self.fdst())
+        if store: self.p.emit(S(STOREFP, 2, 25, f, k))
+        else: self.p.emit(I(LOADFP, 2, f, 25, k))
+        return f
+    def bump_addi(self, at, rd=25):
+        # the ADDI behind it: bumps x25 (returns where it points now), or writes rd from it
+        r = self.r
+        if rd == 25:
+            step = r.choice([4, 8, 16, -4, -8, 12])
+            if not -96 <= at + step <= 96: step = -step
+            self.p.emit(I(OPI, 0, 25, 25, step))
+            return at + step
+        self.p.emit(I(OPI, 0, rd, 25, r.randrange(-2048, 2048)))
+        return at
+    def s_bump_run(self):
+        # pointer bumps back to back, as a scheduled loop body would have, sometimes with FP
+        # instructions between them
+        r = self.r
+        at = self.bump_setup()
+        for _ in range(r.randrange(2, 7)):
+            self.bump_mem()
+            at = self.bump_addi(at)
+            if r.random() < 0.4: r.choice([self.s_fp_arith, self.s_fp_fma, self.s_pair])()
+    def s_bump_rd(self):
+        # the ADDI writes another register (or x0), which is read 0 to 3 instructions later
+        r = self.r
+        at = self.bump_setup()
+        d = self.dst()
+        self.bump_mem()
+        self.bump_addi(at, d)
+        for _ in range(r.choice([0, 0, 1, 2, 3])): r.choice([self.s_alu_imm, self.s_lload, self.s_fp_arith])()
+        k = r.randrange(4)
+        if k == 0: self.p.emit(R(OP, 0, 0, self.dst(), d, self.src()))
+        elif k == 1: self.p.emit(R(OP, 0, 0, self.dst(), self.src(), d))
+        elif k == 2: self.p.emit(S(STORE, 2, 2, d, self.off(4)))
+        else: self.p.fmv_w_x(self.fdst(), d)
+    def s_bump_use(self):
+        # right behind a pointer bump, or 1 to 3 instructions later, x25 is the base of a load or
+        # store (its new value is forwarded), or the FLW's register is read
+        r = self.r
+        at = self.bump_setup()
+        f = self.bump_mem()
+        at = self.bump_addi(at)
+        for _ in range(r.choice([0, 0, 1, 2, 3])): r.choice([self.s_alu_imm, self.s_fp_arith])()
+        k = r.randrange(4)
+        if k == 0: self.p.emit(I(LOAD, 2, self.dst(), 25, r.randrange(-24, 28, 4)))
+        elif k == 1: self.bump_mem(); self.bump_addi(at)
+        elif k == 2: self.p.emit(R(OP, 0, 0, self.dst(), 25, self.src()))
+        else: self.fp_use(f)
+    def s_bump_wait(self):
+        # a pointer bump that waits: for a load from the DRAM to the ADDI's register, for an FDIV or
+        # a load from the DRAM to the FLW's register, for what the FSW stores (an FPU result, an
+        # FLW from DMEM or the DRAM), or for x25 itself (a load from DMEM); or two bumps in a row
+        r = self.r
+        at = self.bump_setup()
+        k = r.randrange(5)
+        if k == 0:
+            d = self.dst()
+            self.p.emit(I(LOAD, 2, d, 3, self.off(4)))
+            self.bump_mem(); self.bump_addi(at, d)
+        elif k == 1:
+            f = self.fdst()
+            if r.random() < 0.5: self.p.emit(R(OPFP, self.rm(), 0x0c, f, self.fsrc(), self.fsrc()))
+            else: self.flw(f, 3)
+            self.bump_mem(f, False); self.bump_addi(at)
+        elif k == 2:
+            f = self.fdst()
+            kk = r.randrange(3)
+            if kk == 0: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), f, self.fsrc(), self.fsrc()))
+            else: self.flw(f, 2 if kk == 1 else 3)
+            self.bump_mem(f, True); self.bump_addi(at)
+        elif k == 3:
+            # x25 loaded from DMEM right before: the pair waits for the load
+            o = self.off(4)
+            self.p.addi(24, 2, at)
+            self.p.emit(S(STORE, 2, 2, 24, o))
+            self.p.emit(I(LOAD, 2, 25, 2, o))
+            self.bump_mem(); self.bump_addi(at)
+        else:
+            self.bump_mem(); self.bump_addi(at)
+            self.bump_mem(); self.bump_addi(at)
+    def s_bump_near(self):
+        # looks like a pointer bump but is not one: the ADDI adds to another register, or the ADDI
+        # comes first
+        r = self.r
+        at = self.bump_setup()
+        if r.random() < 0.5:
+            self.bump_mem()
+            self.p.emit(I(OPI, 0, self.dst(), self.src(), r.randrange(-2048, 2048)))
+        else:
+            self.p.emit(I(OPI, 0, 25, 25, 4))
+            self.bump_mem()
+
     def s_trace_toggle(self):
         # turn the trace interrupt on or off right before a pair
         self.p.emit(U(LUI, 24, 0x20))
         self.p.csr(self.r.choice([2, 3]), 0, CSR_MIE, 24)
         self.s_pair()
+        if self.r.random() < 0.4:
+            # and sometimes right before an FLW pair as well
+            self.p.csr(self.r.choice([2, 3]), 0, CSR_MIE, 24)
+            self.s_flw_pair()
 
     # bursts: remote loads into registers nobody reads soon, then a stream of work that keeps
     # the write-back slots busy, so that responses pile up in the return fifo (forced write-back)
@@ -329,7 +582,9 @@ class Gen:
                 self.p.emit(I(LOAD, f3, r.choice(self.icold), 3, self.off({0: 1, 4: 1, 1: 2, 5: 2, 2: 4}[f3])))
         for _ in range(r.randrange(4, 14)):
             k = r.random()
-            if fp and self.pairs and k < 0.3: self.s_pair()
+            if fp and self.pairs and k < 0.3:
+                self.s_pair()
+                if r.random() < 0.5: self.s_flw_pair()
             elif fp and k < 0.6: r.choice([self.s_fp_arith, self.s_fp_fma, self.s_fp_misc, self.s_flw])()
             elif k < 0.85: r.choice([self.s_alu_rr, self.s_alu_imm, self.s_mul, self.s_lload])()
             else: r.choice([self.s_lstore, self.s_fence if r.random() < 0.1 else self.s_alu_rr])()
@@ -348,10 +603,29 @@ class Gen:
                 # not with nested interrupts: their handler keeps a stack in x29, the trace handler a count
                 if self.vectors and not self.nest: t += [(self.s_trace_toggle, max(1, w // 2))]
         return t
+    def flw_table(self):
+        w = self.pairs
+        return [(self.s_flw_pair, 3 * w), (self.s_flw_pair_run, w), (self.s_flw_near, w), (self.s_flw_waw, w),
+                (self.s_flw_pair_use, 2 * w)]
+    def fsw_table(self):
+        w = self.pairs
+        return [(self.s_fsw_pair, 2 * w), (self.s_fsw_pair_run, w), (self.s_fsw_war, w), (self.s_fsw_produce, 3 * w),
+                (self.s_fsw_alone, w)]
+    def bump_table(self):
+        w = self.pairs
+        return [(self.s_bump_run, 3 * w), (self.s_bump_rd, w), (self.s_bump_use, 2 * w), (self.s_bump_wait, 2 * w),
+                (self.s_bump_near, w)]
     def simple(self):
         t = self.simple_table()
         f = self.r.choices([x[0] for x in t], weights=[x[1] for x in t])[0]
         f()
+        # FLW and FSW pairs and pointer bumps come beside the other snippets, as often as if they
+        # were in the table, so that they take nothing from the integer;FP pairs
+        if self.profile != 'int' and self.pairs:
+            for ft in (self.flw_table(), self.fsw_table(), self.bump_table()):
+                fw = sum(x[1] for x in ft)
+                if self.r.random() < fw / (fw + sum(x[1] for x in t)):
+                    self.r.choices([x[0] for x in ft], weights=[x[1] for x in ft])[0]()
 
     # ---- control snippets
     def c_branch(self, i):
@@ -370,14 +644,24 @@ class Gen:
         if rd in self.protected: rd = 0
         self.p.jalr(rd, 25, d)
     def c_into_pair(self):
-        # a forward branch or jump whose target is the FP half of a pair
+        # a forward branch or jump whose target is the FP half of a pair, and sometimes another one
+        # into an FLW pair
+        self.into_pair(False)
+        if self.profile != 'int' and self.r.random() < 0.3: self.into_pair(True)
+    def into_pair(self, flw):
         mid = self.new('MID')
         if self.r.random() < 0.5: self.p.br(self.r.choice([0, 1, 4, 5, 6, 7]), self.src(), self.src(), mid)
         else: self.p.jal(0, mid)
         for _ in range(self.r.randrange(0, 4)): self.simple()
-        self.int_side()
-        self.p.label(mid)
-        self.fp_side()
+        if flw:
+            f = self.fdst()
+            self.flw(f)
+            self.p.label(mid)
+            self.fp_free(f)
+        else:
+            self.int_side()
+            self.p.label(mid)
+            self.fp_side()
     def c_loop(self):
         cnt = self.r.choice([26, 27])
         top = self.new('LP'); skip = self.new('LS')

@@ -12,6 +12,10 @@
 // that in one trial the first result is at the write port when the first
 // response is forced.
 //
+// At dual issue level 2 the FPU has a write port of its own, and the responses
+// share theirs only with FLWs from DMEM. Tests 3 and 4 keep that port busy with
+// such FLWs, alone and in FLW;FP pairs.
+//
 // The burst and the second value have to come from different vcaches, and the
 // second value from a near one, so that it is back before the burst is over.
 // The addresses here do that on pod_1x1_4X2Y and on pod_1x1. A machine that
@@ -33,8 +37,27 @@ dram_word:
 dmem_word:
   .float 5.0
 
-// \older: the instruction that writes f5 first
-.macro sweep older:vararg
+// What keeps the write port busy. Each writes f\r (the pair also f\s), which
+// nobody reads.
+.macro fpu_busy r, s
+  fadd.s f\r, f2, f2
+.endm
+.macro flw_busy r, s
+  flw f\r, 0(x8)
+.endm
+.macro pair_busy r, s
+  .balign 8                // the two in one icache line, so that they pair
+  flw f\r, 0(x8)
+  fadd.s f\s, f2, f2
+.endm
+// a pair at level 2, in which the FP instruction writes f5 first
+.macro pair_older
+  .balign 8                // the two in one icache line, so that they pair
+  flw f6, 0(x8)
+  fadd.s f5, f2, f2
+.endm
+// \busy: one of the macros above; \older: the instruction that writes f5 first
+.macro sweep busy, older:vararg
   li x20, 0               // nops that this trial runs
 1:
   .irp r, 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23
@@ -48,15 +71,15 @@ dmem_word:
   nop
   .endr
 2:
-  fadd.s f1, f2, f2
-  fadd.s f3, f2, f2
-  fadd.s f4, f2, f2
-  fadd.s f1, f2, f2
+  \busy 1, 24
+  \busy 3, 25
+  \busy 4, 26
+  \busy 1, 24
   \older
   flw f5, 0(x19)
   .rept 4
-  fadd.s f6, f2, f2
-  fadd.s f7, f2, f2
+  \busy 6, 27
+  \busy 7, 28
   .endr
   fence
   fmv.x.s x28, f5
@@ -82,12 +105,22 @@ dmem_word:
 // the older result comes from the FPU
 _test1:
   li x31, 1
-  sweep fadd.s f5, f2, f2
+  sweep fpu_busy, fadd.s f5, f2, f2
 
 // the older result is an FLW from DMEM
 _test2:
   li x31, 2
-  sweep flw f5, 0(x8)
+  sweep fpu_busy, flw f5, 0(x8)
+
+// FLWs from DMEM keep the port busy
+_test3:
+  li x31, 3
+  sweep flw_busy, flw f5, 0(x8)
+
+// FLW;FP pairs keep the ports busy, and the older result is the FP instruction of one
+_test4:
+  li x31, 4
+  sweep pair_busy, pair_older
 
 pass:
   bsg_asm_finish(IO_X_INDEX, 0)

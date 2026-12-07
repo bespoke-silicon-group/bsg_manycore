@@ -10,9 +10,15 @@ traffic, interrupts. For every program:
      timing condition;
   3. with --ref, another simulator prints what this tree's prints, every trace line with
      its cycle number. The other simulator is the RTL of another revision (for a change that
-     must not alter behaviour) or this RTL built with another tool (VCS against Verilator).
+     must not alter behaviour) or this RTL built with another tool (VCS against Verilator);
+  4. with --on, this tree built with dual issue on leaves the same final state, sends the
+     same sequence of requests to the network, writes the same sequence of values to every
+     register (repeats of one write, which stalls cause, count once) and, in the conditions
+     without remote interrupts, takes the same number of trace interrupts as with dual
+     issue off. In the modes with FP code it must also have issued pairs. --on can be given
+     once per level of dual issue; the simulators are called on1, on2, ... in that order.
 
-usage: run.py <mode> <first_seed> <count> [--sim SIM] [--ref SIM] [--pairs W] [--jobs N] [--keep]
+usage: run.py <mode> <first_seed> <count> [--sim SIM] [--ref SIM] [--on SIM ...] [--pairs W] [--jobs N] [--keep]
   mode plain : integer and FP code, no interrupts
        int   : integer code; FP only in the set-up, the final dump and where a jump lands
                in the FP instruction behind an integer one
@@ -34,6 +40,15 @@ MAXC = 400000
 # the interrupt counters that the handlers keep: they depend on when interrupts arrive
 IRQ_EPAS = ('00001f0', '00001f1')
 CLEAN = '[INV] remote_req_counter=3 out_credits_used=0 aq=0 int_sb=00000000 float_sb=00000000'
+NDUAL = 55   # counters of dual_cov.sv
+REQ = re.compile(r'^\[REQ\] c=-?\d+ (.*)$')
+FETCH = re.compile(r'^dir=\d+ op=0 .* payload=([0-9a-f]+)$')
+
+def is_fetch(req):
+    """an instruction fetch: a remote load with the icache-fetch bit of its load info"""
+    m = FETCH.match(req)
+    return bool(m) and (int(m.group(1), 16) & 0x20) != 0
+WB = re.compile(r'^\[(F?)WB\] c=\d+ ([xf]\d+) <= (\S+)$')
 
 def variants(mode, seed, d, g):
     """The timing conditions for one program: (name, plusargs)."""
@@ -134,10 +149,12 @@ def run_sim(sim, args, max_cycles=MAXC):
         out += '\n[SIM_ERROR] exit=%d\n' % r.returncode
     return out
 
-def digest(out):
+def digest(out, handler_regs=()):
     """What a run left behind: the final state the program dumped to the host, the interrupt
-    counters, the finish cycle, and everything that makes the run bad."""
-    d = {'host': [], 'irq': {}, 'bad': [], 'finish': None}
+    counters, the finish cycle, and everything that makes the run bad. For the comparison of
+    dual issue on and off: the requests, and the values written to each register (not the
+    registers that only the interrupt handlers use)."""
+    d = {'host': [], 'irq': {}, 'bad': [], 'finish': None, 'req': [], 'wb': {}, 'dualcov': None, 'level': 0}
     if out is None:
         d['bad'].append('[WALLTIMEOUT]')
         return d
@@ -147,6 +164,19 @@ def digest(out):
             epa = f[1][len('epa='):] if len(f) > 2 else ''
             if epa in IRQ_EPAS: d['irq'][epa] = f[2][len('data='):]
             else: d['host'].append(l)
+        elif l.startswith('[REQ]'):
+            m = REQ.match(l)
+            if not any('epa=%s ' % e in l for e in IRQ_EPAS): d['req'].append(m.group(1) if m else l)
+        elif l.startswith('[WB]') or l.startswith('[FWB]'):
+            m = WB.match(l)
+            reg, val = m.group(2), m.group(3)
+            if reg in handler_regs: continue
+            seq = d['wb'].setdefault(reg, [])
+            if not seq or seq[-1] != val: seq.append(val)
+        elif l.startswith('[DUALCOV]'):
+            d['dualcov'] = [int(x) for x in l.split()[1:]]
+        elif l.startswith('[DUALLEVEL]'):
+            d['level'] = int(l.split()[1])
         elif l.startswith('[FINISH]'):
             d['finish'] = int(l.split('c=')[1])
         elif (l.startswith('[TIMEOUT]') or l.startswith('[FAILCALL]') or 'rror' in l or 'ERROR' in l or 'atal' in l
@@ -162,10 +192,11 @@ def printed(out):
     """What a run printed, for the comparison with a reference: the testbench's lines in the
     order of their cycle numbers. The lines of one cycle are sorted, because two simulators
     may print them in either order. Left out: the simulator's own lines, the [INFO] lines of
-    the RTL (their time format differs between simulators), the X checks of a VCS build."""
+    the RTL (their time format differs between simulators), the X checks of a VCS build,
+    and the dual-issue counters, which a reference revision may not have."""
     rows = []
     for l in (out or '').splitlines():
-        if not l.startswith('[') or l.startswith(('[INFO]', '[XCHECK]')): continue
+        if not l.startswith('[') or l.startswith(('[INFO]', '[XCHECK]', '[DUALCOV]', '[DUALLEVEL]')): continue
         m = CYCLE.search(l)
         rows.append((int(m.group(1)) if m else 1 << 62, l))
     return [l for _, l in sorted(rows)]
@@ -178,12 +209,16 @@ def first_diff(a, b):
 def one(job):
     mode, seed, sims, keep, pairs = job
     d, g = program(mode, seed, pairs)
+    irq = mode in ('irq', 'nest')
+    handler_regs = {'x28', 'x29', 'x30', 'x31'} if irq else set()
     res = []
+    cov = {s: [0] * NDUAL for s, _ in sims if s.startswith('on')}
+    level = {}
     cyc = {}
     ref_host = None
     for name, args in variants(mode, seed, d, g):
         outs = {s: run_sim(p, args) for s, p in sims}
-        dg = {s: digest(outs[s]) for s, _ in sims}
+        dg = {s: digest(outs[s], handler_regs) for s, _ in sims}
         if ref_host is None: ref_host = dg['new']['host']
         for s, _ in sims:
             x = dg[s]
@@ -193,8 +228,26 @@ def one(job):
         if 'ref' in dg:
             a, b = printed(outs['new']), printed(outs['ref'])
             if a != b: res.append((name, 'ref', 'does not print what this tree prints: ' + first_diff(a, b)))
+        for on in cov:
+            a, b = dg['new'], dg[on]
+            # With remote interrupts at fixed cycles the handler runs at another place in the program
+            # when the core is faster, and the icache refills its lines in another order: there the
+            # instruction fetches are left out, and the loads and stores must still agree.
+            ra, rb = a['req'], b['req']
+            if irq and '+events' in ' '.join(args):
+                ra, rb = [x for x in ra if not is_fetch(x)], [x for x in rb if not is_fetch(x)]
+            if ra != rb: res.append((name, on, 'requests: ' + first_diff(ra, rb)))
+            for reg in sorted(set(a['wb']) | set(b['wb'])):
+                if a['wb'].get(reg, []) != b['wb'].get(reg, []):
+                    res.append((name, on, 'writes to %s: %s' % (reg, first_diff(a['wb'].get(reg, []), b['wb'].get(reg, [])))))
+                    break
+            # the variants with remote interrupts take a number of trace interrupts that depends on timing
+            if irq and '+events' not in ' '.join(args) and a['irq'].get(IRQ_EPAS[0]) != b['irq'].get(IRQ_EPAS[0]):
+                res.append((name, on, 'trace interrupts: %s vs %s' % (a['irq'].get(IRQ_EPAS[0]), b['irq'].get(IRQ_EPAS[0]))))
+            if b['dualcov']: cov[on] = [x + y for x, y in zip(cov[on], b['dualcov'] + [0] * NDUAL)]
+            level[on] = b['level']
     if not res and not keep: shutil.rmtree(d)
-    return seed, len(g.p.items), res, cyc
+    return seed, len(g.p.items), res, cyc, cov, level
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(usage=__doc__)
@@ -203,16 +256,20 @@ if __name__ == '__main__':
     ap.add_argument('count', type=int)
     ap.add_argument('--sim', default=os.path.join(BUILD, 'new', 'sim'))
     ap.add_argument('--ref')
+    ap.add_argument('--on', action='append', default=[])
     ap.add_argument('--pairs', type=int, default=6)
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('JOBS', 8)))
     ap.add_argument('--keep', action='store_true')
     a = ap.parse_args()
     sims = [('new', os.path.abspath(a.sim))]
     if a.ref: sims.append(('ref', os.path.abspath(a.ref)))
-    nfail = 0; cyc = {}
+    sims += [('on%d' % (i + 1), os.path.abspath(p)) for i, p in enumerate(a.on)]
+    nfail = 0; cyc = {}; cov = {s: [0] * NDUAL for s, _ in sims if s.startswith('on')}; level = {}
     with Pool(a.jobs) as pool:
         jobs = [(a.mode, s, sims, a.keep, a.pairs) for s in range(a.first, a.first + a.count)]
-        for seed, n, res, cy in pool.imap_unordered(one, jobs):
+        for seed, n, res, cy, c, lv in pool.imap_unordered(one, jobs):
+            for on in cov: cov[on] = [x + y for x, y in zip(cov[on], c[on])]
+            level.update(lv)
             for k, v in cy.items(): cyc[k] = cyc.get(k, 0) + v
             if res:
                 nfail += 1
@@ -222,4 +279,23 @@ if __name__ == '__main__':
                 sys.stdout.flush()
     print('mode %s pairs %d seeds %d..%d: %d programs with findings' % (a.mode, a.pairs, a.first, a.first + a.count - 1, nfail))
     print('cycles: ' + '  '.join('%s %d' % (s, cyc.get(s, 0)) for s, _ in sims))
+    for on in cov:
+        print('dualcov %s: ' % on + ' '.join(str(x) for x in cov[on]))
+        # no difference means little if nothing was issued together
+        if cov[on][0] == 0 and a.mode != 'int':
+            print('no pairs were issued on ' + on)
+            nfail += 1
+        # and at level 2 some FLW pairs must have left ID together (counters 27 and 28), not
+        # only one after the other
+        if level.get(on, 0) >= 2 and a.mode != 'int' and cov[on][27] + cov[on][28] == 0:
+            print('no FLW pair left ID together on ' + on)
+            nfail += 1
+        # and at level 3 some FSW pairs (counters 44 and 45)
+        if level.get(on, 0) >= 3 and a.mode != 'int' and cov[on][44] + cov[on][45] == 0:
+            print('no FSW pair left ID together on ' + on)
+            nfail += 1
+        # and at level 4 some pointer bumps (counter 47)
+        if level.get(on, 0) >= 4 and a.mode != 'int' and cov[on][47] == 0:
+            print('no pointer bump was issued on ' + on)
+            nfail += 1
     sys.exit(1 if nfail else 0)

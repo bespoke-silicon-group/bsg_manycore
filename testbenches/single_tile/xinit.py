@@ -15,7 +15,7 @@ checks see impossible FIFO states and packets in the first clock cycle, where X 
 them quiet. Those messages (time stamps up to PRE_RESET) are set aside and the runs are
 allowed to go on; any later error is a difference.
 
-usage: xinit.py <first_seed> <count> [--mode MODE ...] [--sim SIM] [--ref SIM] [--jobs N]
+usage: xinit.py <first_seed> <count> [--mode MODE ...] [--sim SIM] [--ref SIM] [--on SIM ...] [--jobs N]
 The exit status is 1 if any program differs.
 """
 import argparse, os, re, shutil, subprocess, sys
@@ -76,10 +76,12 @@ if __name__ == '__main__':
     ap.add_argument('--mode', action='append', choices=['plain', 'int', 'far', 'irq', 'nest'])
     ap.add_argument('--sim', default=os.path.join(BUILD, 'new', 'sim'))
     ap.add_argument('--ref')
+    ap.add_argument('--on', action='append', default=[])
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('JOBS', 8)))
     a = ap.parse_args()
     sims = [('new', os.path.abspath(a.sim))]
     if a.ref: sims.append(('ref', os.path.abspath(a.ref)))
+    sims += [('on%d' % (i + 1), os.path.abspath(p)) for i, p in enumerate(a.on)]
     modes = a.mode or ['plain', 'irq', 'nest', 'far', 'int']
     jobs = [(m, s, sims) for m in modes for s in range(a.first, a.first + a.count)]
     total = bad = early = 0; kinds = {}
