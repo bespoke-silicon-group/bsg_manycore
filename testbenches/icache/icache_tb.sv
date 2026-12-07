@@ -1,6 +1,7 @@
 // Unit test of the icache's dual-issue marks (v/vanilla_bean/icache.sv), for lines of 2, 4, 8
-// and 16 words and for both levels of dual issue: 1 = an FP instruction with the integer
-// instruction before it, 2 = also with an FLW before it.
+// and 16 words and for the three levels of dual issue: 1 = an FP instruction with the integer
+// instruction before it, 2 = also with an FLW before it, 3 = also with an FSW before it (not
+// with an FMA).
 //
 // Two lines are written through the loader port, word by word, with one pattern after the
 // other (the table in the initial block), each over the last one. Then every word is read,
@@ -25,19 +26,22 @@ module icache_case #(parameter words_p = 4, parameter level_p = 1) (output bit d
   localparam logic [31:0] fsubd_lp = 32'h085200d3;   // fsub.s f1,f4,f5: writes f1
   localparam logic [31:0] fma_lp   = 32'h305201c3;   // fmadd.s f3,f4,f5,f6
   localparam logic [31:0] fma3_lp  = 32'h085201c3;   // fmadd.s f3,f4,f5,f1: reads f1
-  localparam logic [31:0] fsw_lp   = 32'h00112027;   // fsw f1,0(x2): never the first of a pair
+  localparam logic [31:0] fsw_lp   = 32'h00112027;   // fsw f1,0(x2): the first of a pair at level 3
 
   // the patterns: two words that alternate, starting with the first or the second one, and
   // possibly another word at the start of each line
-  localparam phases_lp = 16;
+  localparam phases_lp = 18;
   localparam logic [phases_lp-1:0][31:0] first_lp = {
+    fsw_lp, fsw_lp,
     fsw_lp, flw_lp,  flw_lp,   flw_lp,   flw_lp,   flw_lp,  flw_lp,  flw_lp,
     neg_lp, nop_lp,  addi_lp,  addi_lp,  addi_lp,  addi_lp, addi_lp, addi_lp};
   localparam logic [phases_lp-1:0][31:0] second_lp = {
+    fma3_lp, fma_lp,
     fsub_lp, fma3_lp, fma_lp,  fsubd_lp, fsub2_lp, fsub1_lp, fsub_lp, fsub_lp,
     neg_lp, nop_lp,  fadd_lp,  fadd_lp,  fadd_lp,  fadd_lp, fadd_lp, fadd_lp};
-  localparam logic [phases_lp-1:0] start_second_lp = 16'b0100_1010_0010_1010;
+  localparam logic [phases_lp-1:0] start_second_lp = 18'b10_0100_1010_0010_1010;
   localparam logic [phases_lp-1:0][31:0] line_start_lp = {
+    32'b0, 32'b0,
     32'b0, 32'b0, 32'b0, 32'b0, 32'b0, 32'b0, 32'b0, 32'b0,
     32'b0, 32'b0, jal_lp, beq_lp, 32'b0, 32'b0, 32'b0, 32'b0};
 
@@ -90,6 +94,8 @@ module icache_case #(parameter words_p = 4, parameter level_p = 1) (output bit d
     if (first[6:0] == 7'h13) return 1;
     if (first[6:0] == 7'h07 && level_p >= 2)
       return next[19:15] != rd && next[24:20] != rd && next[11:7] != rd && !(fma && next[31:27] == rd);
+    if (first[6:0] == 7'h27 && level_p >= 3)
+      return !fma;
     return 0;
   endfunction
 
@@ -166,8 +172,8 @@ module icache_case #(parameter words_p = 4, parameter level_p = 1) (output bit d
 endmodule
 
 module icache_tb;
-  wire [7:0] done;
-  for (genvar l = 1; l <= 2; l++) begin: level
+  wire [11:0] done;
+  for (genvar l = 1; l <= 3; l++) begin: level
     icache_case #(2,  l) c2  (done[4*(l-1)+0]);
     icache_case #(4,  l) c4  (done[4*(l-1)+1]);
     icache_case #(8,  l) c8  (done[4*(l-1)+2]);

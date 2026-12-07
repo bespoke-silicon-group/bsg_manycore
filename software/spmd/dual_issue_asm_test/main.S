@@ -1,6 +1,6 @@
 // Dual issue: an integer instruction and the FP instruction after it are issued in the same
 // cycle, when both are in one line of the icache (v/vanilla_bean/dual_issue_pair.sv). At
-// level 2 the first one can also be an FLW (cases 10 to 16).
+// level 2 the first one can also be an FLW (cases 10 to 16), at level 3 an FSW (cases 17 to 22).
 // This test puts such pairs where the two halves could get in each other's way, and checks
 // what they compute. It must pass with dual issue off and at every level.
 
@@ -10,6 +10,7 @@
 .section .dram, "aw"
 dram_data:
   .float 5.0, 6.0, 7.0, 8.0
+  .word 0, 0                   // at 16
 
 .data
 dmem_data:
@@ -17,6 +18,7 @@ dmem_data:
   .float 4.0
   .float 9.0, 10.0, 11.0, 12.0 // at 12
   .word 0, 0                   // at 28
+  .word 0, 0, 0, 0, 0, 0, 0, 0, 0 // at 36 to 68
 
 // x31 is the number of the case, which the fail packet carries.
 .macro expect_x reg, val
@@ -346,6 +348,141 @@ dmem_data:
 
   expect_f f5, 0x3f800000  // 1.0: nothing was loaded
   expect_f f6, 0x40000000  // 2.0
+
+// 17: an FSW and the FP instruction after it, at each place in a line. The FSW reads what it
+//     stores through the read port that the FP instruction does not use.
+  li x31, 17
+  .balign 16
+  fsw f2, 36(x10)
+  fadd.s f5, f1, f2
+  nop
+  nop
+
+  nop
+  fsw f3, 40(x10)
+  fmul.s f6, f2, f3
+  nop
+
+  nop
+  nop
+  fsw f1, 44(x10)
+  fsub.s f7, f3, f1
+
+  lw x5, 36(x10)
+  lw x6, 40(x10)
+  lw x7, 44(x10)
+  expect_x x5, 0x40000000  // 2.0
+  expect_x x6, 0x40400000  // 3.0
+  expect_x x7, 0x3f800000  // 1.0
+  expect_f f5, 0x40400000  // 3.0
+  expect_f f6, 0x40c00000  // 6.0
+  expect_f f7, 0x40000000  // 2.0
+
+// 18: the FP instruction of an FSW pair writes what the FSW stores: the FSW stores the value
+//     from before. The second FSW stores to the DRAM.
+  li x31, 18
+  fmv.s f5, f3
+  fmv.s f6, f2
+  .balign 16
+  fsw f5, 48(x10)
+  fadd.s f5, f5, f1
+  fsw f6, 16(x11)
+  fmul.s f6, f6, f3
+
+  lw x5, 48(x10)
+  lw x6, 16(x11)
+  expect_x x5, 0x40400000  // 3.0, not 4.0
+  expect_x x6, 0x40000000  // 2.0, not 6.0
+  expect_f f5, 0x40800000  // 4.0
+  expect_f f6, 0x40c00000  // 6.0
+
+// 19: the FSW of a pair stores what was just written: by the FPU, by an FLW from DMEM (still in
+//     EXE when the pair is in ID), by an FLW from the DRAM, by an FDIV. The FSW waits for each,
+//     and its FP instruction with it.
+  li x31, 19
+  .balign 16
+  fadd.s f5, f2, f3
+  fsw f5, 52(x10)
+  fadd.s f9, f1, f1
+  nop
+
+  nop
+  flw f6, 12(x10)
+  fsw f6, 56(x10)
+  fadd.s f10, f2, f2
+
+  flw f7, 4(x11)
+  fsw f7, 60(x10)
+  fadd.s f11, f3, f3
+  nop
+
+  fdiv.s f8, f3, f2
+  fsw f8, 64(x10)
+  fadd.s f12, f1, f2
+  nop
+
+  lw x5, 52(x10)
+  lw x6, 56(x10)
+  lw x7, 60(x10)
+  lw x8, 64(x10)
+  expect_x x5, 0x40a00000  // 5.0
+  expect_x x6, 0x41100000  // 9.0
+  expect_x x7, 0x40c00000  // 6.0
+  expect_x x8, 0x3fc00000  // 1.5
+  expect_f f9, 0x40000000  // 2.0
+  expect_f f10, 0x40800000 // 4.0
+  expect_f f11, 0x40c00000 // 6.0
+  expect_f f12, 0x40400000 // 3.0
+
+// 20: an FSW followed by an FMA is not issued with it: the FMA reads its third operand through
+//     the port that the FSW would use.
+  li x31, 20
+  .balign 16
+  fsw f3, 36(x10)
+  fmadd.s f5, f1, f2, f3
+  nop
+  nop
+
+  lw x5, 36(x10)
+  expect_x x5, 0x40400000  // 3.0
+  expect_f f5, 0x40a00000  // 1 * 2 + 3 = 5.0
+
+// 21: the FP instruction of an FSW pair waits for an FLW from the DRAM, and the FSW goes first.
+  li x31, 21
+  .balign 16
+  flw f5, 8(x11)
+  fsw f2, 40(x10)
+  fadd.s f6, f5, f1
+  nop
+
+  lw x5, 40(x10)
+  expect_x x5, 0x40000000  // 2.0
+  expect_f f6, 0x41000000  // 7 + 1 = 8.0
+
+// 22: a taken branch in front of an FSW pair, then a jump to its FP half.
+  li x31, 22
+  sw x0, 44(x10)
+  fmv.s f5, f1
+  .balign 16
+  beq x0, x0, 6f
+  fsw f2, 44(x10)
+  fadd.s f5, f5, f1
+  nop
+
+6:
+  lw x5, 44(x10)
+  expect_x x5, 0           // nothing was stored
+  expect_f f5, 0x3f800000  // 1.0
+  .balign 16
+  j 7f
+  fsw f2, 44(x10)
+7:
+  fadd.s f5, f5, f1
+  nop
+
+  lw x5, 44(x10)
+  expect_x x5, 0           // nothing was stored
+  expect_f f5, 0x40000000  // 2.0
 
 pass:
   bsg_asm_finish(IO_X_INDEX, 0)

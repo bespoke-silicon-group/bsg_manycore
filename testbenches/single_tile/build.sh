@@ -14,9 +14,11 @@ sed -e "s|@BSG@|$BSG|g" -e "s|@V@|$V|g" -e "s|@HF@|$HF|g" "$here/files.f.in" > "
 # the dual-issue counters and checks only bind to a core that has dual issue
 dual=""; [ -f "$V/vanilla_bean/dual_issue_pair.sv" ] && dual="$here/dual_cov.sv +define+TILE_TB_DUAL_ISSUE"
 # and what came later is only watched where the RTL has it: the first of two instructions
-# leaving ID by itself, and the second write port of the FP regfile (FLW pairs)
+# leaving ID by itself, the second write port of the FP regfile (FLW pairs), FSW pairs
 grep -q id_first_done_r "$V/vanilla_bean/vanilla_core.sv" && dual="$dual +define+TILE_TB_DUAL_FIRST"
 grep -q float_rf_w2en "$V/vanilla_bean/vanilla_core.sv" && dual="$dual +define+TILE_TB_FP_W2"
+# and an FSW in front of an FP instruction (level 3)
+grep -q id_fsw_first "$V/vanilla_bean/vanilla_core.sv" && dual="$dual +define+TILE_TB_FSW_PAIR"
 # Verilator looks for modules in +incdir+ directories as well, so they name this tree only.
 inc="+incdir+$BSG/bsg_misc +incdir+$BSG/bsg_cache +incdir+$BSG/bsg_noc +incdir+$BSG/bsg_tag +incdir+$BSG/bsg_fpu
      +incdir+$V +incdir+$V/vanilla_bean +incdir+$HF/source +incdir+$HF/source/RISCV"

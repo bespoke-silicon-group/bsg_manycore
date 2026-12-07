@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed cases for the single-tile testbench.
 
-313 small programs. Each runs a stream of "integer instruction, then FP instruction"
+362 small programs. Each runs a stream of "integer instruction, then FP instruction"
 sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs rarely reach:
   irq-72 .. irq-199   a remote interrupt arrives in each of 128 consecutive cycles of the
                       stream; exactly one is taken and mret returns to the recorded mepc
@@ -42,11 +42,27 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
                       latency N (1 to 19): the responses come back while the FLWs from DMEM keep
                       the first write port busy, and are forced in. An FLW in MEM must wait while
                       a forced response is put into FLW_WB; every run must have both
+  fsw-..., fswr-...   the situations of the first cases with a stream of "FSW, then FP
+                      instruction": each FSW stores the sum in f1, and the fadd.s behind it adds
+                      to f1, so that it writes what its FSW stores and the next FSW waits for it.
+                      The stores go to DMEM (fsw) or to the DRAM (fswr); two of the stored values
+                      are loaded back at the end and must be what was stored
+  fsw-flw-dmem, fsw-flw-dram
+                      FSW pairs right behind an FLW of what the FSW stores, from DMEM or from the
+                      DRAM: the FSW waits for the FLW in EXE, or for the load on the FP
+                      scoreboard. Two stored values are loaded back and checked
+  first-fsw-dram, first-fsw-dmem
+                      FSW pairs whose FP instruction waits for an FLW right before them and whose
+                      FSW does not: at level 3 the FSW goes first, and dual issue may not take
+                      more cycles than off
+  fsw-together        64 FSW pairs in which nothing waits: at level 3 nearly all must leave ID
+                      together
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
 exactly what this tree prints. With --on (this tree with dual issue on, once per level),
 pairs must have been issued; where an FLW can be the first of a pair (level 2), nearly all
-FLWs of the flw and flwr streams must have been.
+FLWs of the flw and flwr streams must have been, and where an FSW can (level 3), nearly all
+FSWs of the fsw and fswr streams.
 
 usage: cases.py [--sim SIM] [--ref SIM] [--on SIM ...] [--case TAG ...] [--jobs N]
 Files are written to $BUILD/cases (default build/cases). The exit status is 1 on any finding.
@@ -62,6 +78,8 @@ def f32(x): return struct.unpack('<f', struct.pack('<f', x))[0]
 def f32_bits(x): return struct.unpack('<I', struct.pack('<f', x))[0]
 def flw_value(n): return float(n % 32 + 1)       # what the FLW of pair n loads
 FLW_WORD = {'flw': 512, 'flwr': 32}              # where the 32 values are: DMEM word (x2 points to word 512), DRAM word
+FSW_WORD = {'fsw': 544, 'fswr': 64}              # where the FSW streams store: DMEM word, DRAM word
+FSW_BASE = {'fsw': 2, 'fswr': 3}                 # and the base register (x2 is DMEM word 512, x3 DRAM word 0)
 
 def program(kind, offset=0, style='int'):
     p = rv.Prog()
@@ -85,6 +103,11 @@ def program(kind, offset=0, style='int'):
         if style == 'int':
             p.addi(10, 10, 1)
             p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 2))   # fadd.s f1, f1, f2
+        elif style in FSW_WORD:
+            # fsw f1, the sum so far; fadd.s f1, f1, f2, which writes what the FSW stores
+            word = FSW_WORD[style] + n % 32 - (512 if style == 'fsw' else 0)
+            p.emit(rv.S(rv.STOREFP, 2, FSW_BASE[style], 1, 4 * word))
+            p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 2))
         else:
             # flw f3 or f2 in turn; fadd.s f1, f1, <the one that was loaded by the pair before>
             load, add = (3, 2) if n % 2 == 0 else (2, 3)
@@ -102,6 +125,16 @@ def program(kind, offset=0, style='int'):
         p.label('back'); p.jal(0, 'dump')
         align()
         p.label('changed'); p.emit(rv.NOP); p.emit(rv.NOP); p.emit(rv.NOP); p.jal(0, 'back')
+    elif kind.startswith('first-fsw'):
+        # flw f8; addi; fsw f9; fadd.s f1, f1, f8: the fadd.s waits for the FLW, its FSW does not
+        base = 3 if kind.endswith('dram') else 2
+        p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)      # several loads can be on their way
+        align()
+        for k in range(64):
+            p.emit(rv.I(rv.LOADFP, 2, 8, base, 4 * (k % 16)))           # flw f8
+            p.addi(10, 10, 1)
+            p.emit(rv.S(rv.STOREFP, 2, 2, 9, 4 * (64 + k % 16)))        # fsw f9: pairs with the fadd.s
+            p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 8))                        # fadd.s f1, f1, f8
     elif kind.startswith('first'):
         base = 3 if kind.endswith('dram') else 2
         p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)      # several loads can be on their way
@@ -139,6 +172,22 @@ def program(kind, offset=0, style='int'):
         for k in range(64):
             p.emit(rv.I(rv.LOADFP, 2, 8 + (k + 3) % 8, 2, 4 * ((k + 3) % 32)))     # flw f(8 + (k+3)%8)
             p.emit(rv.R(rv.OPFP, 0, 0, 16 + k % 4, 16 + k % 4, 8 + k % 8))         # fadd.s f(16+k%4) += f(8+k%8)
+    elif kind == 'fsw-flw':
+        # flw f8 or f9; fsw of what it loaded; fadd.s f1, f1, f2: the FSW is in ID while the FLW
+        # is in EXE. The FLWs load DMEM words 0..31 above x2 (fsw-flw-dmem) or DRAM words
+        # 32..63 (fsw-flw-dram); the FSWs store to DMEM words 64..95 above x2
+        dram = offset == 1
+        align()
+        for k in range(32):
+            p.emit(rv.NOP)
+            p.emit(rv.I(rv.LOADFP, 2, 8 + k % 2, 3 if dram else 2, 4 * ((32 if dram else 0) + k)))
+            p.emit(rv.S(rv.STOREFP, 2, 2, 8 + k % 2, 4 * (64 + k)))
+            p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 2))
+    elif kind == 'fsw-together':
+        align()
+        for k in range(64):
+            p.emit(rv.S(rv.STOREFP, 2, 2, 16 + k % 8, 4 * (64 + k % 32)))              # fsw f(16 + k%8)
+            p.emit(rv.R(rv.OPFP, 0, 0, 24 + k % 4, 24 + k % 4, 2))                     # fadd.s f(24+k%4) += f2
     elif kind == 'fdiv-flags':
         p.li(24, 0x7f7fffff); p.fmv_w_x(3, 24)                       # f3 = the largest float
         p.li(24, 0); p.fmv_w_x(10, 24)                               # f10 = +0.0
@@ -169,6 +218,14 @@ def program(kind, offset=0, style='int'):
             if kind == 'stress' and k % 4 == 0: p.sw(10, 64 + (k % 8) * 4, 3)
             pair()
         p.csr(2, 19, rv.CSR_FFLAGS, 0)
+    # what was stored, loaded back into f8 and f9 (FSW streams) or f10 and f11 (fsw-flw)
+    if style in FSW_WORD:
+        p.emit(0x0000000f)
+        lo = FSW_WORD[style] - (512 if style == 'fsw' else 0)
+        p.emit(rv.I(rv.LOADFP, 2, 8, FSW_BASE[style], 4 * lo)); p.emit(rv.I(rv.LOADFP, 2, 9, FSW_BASE[style], 4 * (lo + 31)))
+    if kind == 'fsw-flw':
+        p.emit(0x0000000f)
+        p.emit(rv.I(rv.LOADFP, 2, 10, 2, 4 * 64)); p.emit(rv.I(rv.LOADFP, 2, 11, 2, 4 * 95))
     # dump the state to the host and finish
     p.label('dump'); p.csr(7, 0, rv.CSR_MSTATUS, 8); p.emit(0x0000000f)
     for x in [10, 11, 19]: p.host_store(x, 0x100 + x, 25)
@@ -212,9 +269,25 @@ def specifications():
     yield 'fdiv-flags', 'int', 'fdiv-flags', ['+lat=4'], 0, []
     for lat in range(1, 20):        # (from 20 on no FLW waits in MEM, from 22 on nothing is forced)
         yield 'forced-flwbusy', 'int', 'forced-flwbusy-%d' % lat, ['+lat=%d' % lat], 0, []
+    # the stream of FSW pairs (level 3)
+    for style in ('fsw', 'fswr'):
+        for t in range(72, 200, 8):
+            yield 'irq', style, '%s-irq-%d' % (style, t), ['+lat=4'], 0, [(t, 0, 0x3fff, 1)]
+        yield 'dense', style, style + '-cold', ['+icache_words=0', '+lat=50', '+jitter=30', '+burst=4', '+bp_fwd=60', '+reorder', '+seed=217'], 0, []
+    for offset in range(4):
+        yield 'trace', 'fsw', 'fsw-trace-%d' % offset, ['+lat=80', '+jitter=30', '+reorder', '+seed=91'], offset, []
+    for lat in [0, 15, 120]:
+        yield 'stress', 'fswr', 'fswr-stress-%d' % lat, ['+lat=%d' % lat, '+jitter=10', '+burst=8', '+bp_fwd=80', '+reorder', '+seed=713'], 0, []
+    for t in [85, 95, 105]:
+        yield 'dense', 'fsw', 'fsw-freeze-%d' % t, ['+lat=4'], 0, [(t, 0, 0x8000, 1), (t + 40, 0, 0x8000, 0)]
+    yield 'fsw-flw', 'int', 'fsw-flw-dmem', ['+lat=4'], 0, []
+    yield 'fsw-flw', 'int', 'fsw-flw-dram', ['+lat=30'], 1, []
+    yield 'first-fsw-dram', 'int', 'first-fsw-dram', ['+lat=30'], 0, []
+    yield 'first-fsw-dmem', 'int', 'first-fsw-dmem', ['+lat=4'], 0, []
+    yield 'fsw-together', 'int', 'fsw-together', ['+lat=4'], 0, []
 
 def flw_pairs(kind, style, npairs):
-    """how many FLWs must have been the first of a pair, at least (level 2)"""
+    """how many FLWs (FSWs) must have been the first of a pair, at least (level 2; 3)"""
     if kind == 'trace': return None             # no pairs while the trace interrupt is enabled
     if kind == 'stress': return npairs // 2     # a store between the pairs moves some across a line
     # not one that is right behind a CSR instruction, nor one whose FP instruction an interrupt took away
@@ -222,6 +295,7 @@ def flw_pairs(kind, style, npairs):
 
 def pair_level(kind, style, npairs):
     """the lowest level of dual issue at which the case issues pairs, or None if it need not"""
+    if style in FSW_WORD or kind.startswith(('first-fsw', 'fsw-')): return 3                         # FSW;FP pairs
     if style in ('flw', 'flwr') or kind.startswith('first-flw') or kind == 'flw-together': return 2   # FLW;FP pairs
     if npairs or kind in ('first-dram', 'first-dmem'): return 1             # integer;FP pairs
     return None
@@ -232,9 +306,10 @@ def expected_f1(kind, style, npairs):
         # 1.0 plus the 1.0 that each fadd.s on f1 adds: 64 of them, or 32 behind FLW pairs;
         # the mixed stream leaves f1 alone (its sums are in f4 to f7, of which f4 is dumped)
         return '3f800000' if kind == 'first-flw-mixed' else '42040000' if 'flw' in kind else '42820000'
-    if style == 'int':
-        # 1.0 plus one for every fadd.s of the stream: 2.0, 17.0 or 65.0
-        return {'live': '40000000', 'trace': '41880000', 'fdiv-wait': '3f800000', 'fdiv-flags': '3f800000', 'forced-flwbusy': '3f800000', 'flw-together': '3f800000'}.get(kind, '42820000')
+    if style == 'int' or style in FSW_WORD:
+        # 1.0 plus one for every fadd.s of the stream: 2.0, 17.0, 33.0 or 65.0
+        return {'live': '40000000', 'trace': '41880000', 'fdiv-wait': '3f800000', 'fdiv-flags': '3f800000', 'forced-flwbusy': '3f800000',
+                'flw-together': '3f800000', 'fsw-together': '3f800000', 'fsw-flw': '42040000'}.get(kind, '42820000')
     # every FP register starts as 1.0 (f3 as 0.0 in the stress cases, for their fdiv)
     f = {1: 1.0, 2: 1.0, 3: 0.0 if kind == 'stress' else 1.0}
     for n in range(npairs):
@@ -242,6 +317,17 @@ def expected_f1(kind, style, npairs):
         f[1] = f32(f[1] + f[add])
         f[load] = flw_value(n)
     return '%08x' % f32_bits(f[1])
+
+def expected_stored(kind, style, npairs, mem):
+    """{FP register: hex digits} for the stored values that are loaded back at the end"""
+    if kind == 'fsw-flw':
+        return {10: '%08x' % f32_bits(flw_value(0)), 11: '%08x' % f32_bits(flw_value(31))}
+    if style not in FSW_WORD: return {}
+    # pair n stores f1 before its fadd.s: 1.0 + n; a word nobody stored to keeps what it had
+    w = {k: mem[k] for k in (0, 31)}
+    for n in range(npairs):
+        if n % 32 in w: w[n % 32] = f32_bits(1.0 + n)
+    return {8: '%08x' % w[0], 9: '%08x' % w[31]}
 
 def generate(root):
     cases = []
@@ -258,6 +344,8 @@ def generate(root):
         if style == 'flwr': dram[FLW_WORD['flwr']:FLW_WORD['flwr'] + 32] = values
         if kind == 'forced-flwbusy': dmem[512:528] = [f32_bits(k + 2.0) for k in range(16)]
         if kind == 'flw-together': dmem[512:544] = values
+        if kind == 'fsw-flw': dmem[512:544] = values; dram[32:64] = values
+        stored = expected_stored(kind, style, npairs, (dmem if style == 'fsw' else dram)[FSW_WORD.get(style, 0):] if style in FSW_WORD else None)
         rv.write_words(d + '/dmem.hex', dmem)
         rv.write_words(d + '/dram.hex', dram)
         if kind == 'live':
@@ -272,12 +360,12 @@ def generate(root):
             with open(d + '/events.txt', 'w') as f:
                 f.write(''.join('%d %d %x %x\n' % e for e in events))
             args.append('+events=%s/events.txt' % d)
-        cases.append((tag, kind, None if style == 'int' else flw_pairs(kind, style, npairs), d, args, expected_f1(kind, style, npairs),
-                      pair_level(kind, style, npairs)))
+        cases.append((tag, kind, style, None if style == 'int' else flw_pairs(kind, style, npairs), d, args, expected_f1(kind, style, npairs),
+                      pair_level(kind, style, npairs), stored))
     return cases
 
 def one(job):
-    (tag, kind, paired, d, args, f1, plevel), sims = job
+    (tag, kind, style, paired, d, args, f1, plevel, stored), sims = job
     res = []
     outs = {s: run_sim(p, args, max_cycles=60000) for s, p in sims}
     dg = {s: digest(outs[s]) for s, _ in sims}
@@ -286,6 +374,9 @@ def one(job):
         if x['bad'] or x['finish'] is None: res.append((s, 'bad: %s' % [b[:100] for b in x['bad'][:3]]))
         want = '[HOST] epa=0000141 data=' + f1
         if x['host'].count(want) != 1: res.append((s, 'f1 at the end is not ' + f1))
+        for f, v in stored.items():
+            if x['host'].count('[HOST] epa=%07x data=%s' % (0x140 + f, v)) != 1:
+                res.append((s, 'f%d at the end is not %s (a stored value, loaded back)' % (f, v)))
         if kind == 'irq':
             irq = re.findall(r'^\[IRQ\] c=\d+ mepc<=(\w+)$', out, re.M)
             ret = re.findall(r'^\[MRET\] c=\d+ to (\w+)$', out, re.M)
@@ -324,9 +415,23 @@ def one(job):
             # counter 38: the FDIV and the FPU result were written in one cycle, with flags that differ
             if x['level'] >= 2 and x['dualcov'] and x['dualcov'][38] < 1:
                 res.append((s, 'the results of the FDIV and the FMUL were not written in one cycle'))
-        # counter 26 of dual_cov.sv: FLW pairs
-        if paired is not None and x['level'] >= 2 and x['dualcov'] and x['dualcov'][26] < paired:
+        # counter 26 of dual_cov.sv: FLW pairs; 39: FSW pairs
+        if paired is not None and style in ('flw', 'flwr') and x['level'] >= 2 and x['dualcov'] and x['dualcov'][26] < paired:
             res.append((s, 'only %d FLWs were the first of a pair, not %d or more' % (x['dualcov'][26], paired)))
+        if paired is not None and style in FSW_WORD and x['level'] >= 3 and x['dualcov'] and x['dualcov'][39] < paired:
+            res.append((s, 'only %d FSWs were the first of a pair, not %d or more' % (x['dualcov'][39], paired)))
+        if x['level'] >= 3 and x['dualcov']:
+            c = x['dualcov']
+            # 42: an FSW in front waits for a DMEM FLW in EXE; 43: on the FP scoreboard
+            if tag == 'fsw-flw-dmem' and c[42] < 30:
+                res.append((s, 'an FSW pair waited for an FLW in EXE in %d cycles only' % c[42]))
+            if tag == 'fsw-flw-dram' and c[43] < 30:
+                res.append((s, 'an FSW pair waited on the FP scoreboard in %d cycles only' % c[43]))
+            # 40: an FSW left ID before its FP instruction; 44: FSW pairs that left ID together
+            if kind.startswith('first-fsw') and c[40] < 60:
+                res.append((s, 'only %d FSWs left ID before their FP instruction, not 60 or more' % c[40]))
+            if kind == 'fsw-together' and c[44] < 60:
+                res.append((s, 'only %d FSW pairs left ID together, not 60 or more' % c[44]))
     if 'ref' in dg:
         a, b = printed(outs['new']), printed(outs['ref'])
         if a != b: res.append(('ref', 'does not print what this tree prints: ' + first_diff(a, b)))

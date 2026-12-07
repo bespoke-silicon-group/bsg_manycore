@@ -40,7 +40,7 @@ MAXC = 400000
 # the interrupt counters that the handlers keep: they depend on when interrupts arrive
 IRQ_EPAS = ('00001f0', '00001f1')
 CLEAN = '[INV] remote_req_counter=3 out_credits_used=0 aq=0 int_sb=00000000 float_sb=00000000'
-NDUAL = 39   # counters of dual_cov.sv
+NDUAL = 47   # counters of dual_cov.sv
 REQ = re.compile(r'^\[REQ\] c=-?\d+ (.*)$')
 FETCH = re.compile(r'^dir=\d+ op=0 .* payload=([0-9a-f]+)$')
 
@@ -289,5 +289,9 @@ if __name__ == '__main__':
         # only one after the other
         if level.get(on, 0) >= 2 and a.mode != 'int' and cov[on][27] + cov[on][28] == 0:
             print('no FLW pair left ID together on ' + on)
+            nfail += 1
+        # and at level 3 some FSW pairs (counters 44 and 45)
+        if level.get(on, 0) >= 3 and a.mode != 'int' and cov[on][44] + cov[on][45] == 0:
+            print('no FSW pair left ID together on ' + on)
             nfail += 1
     sys.exit(1 if nfail else 0)

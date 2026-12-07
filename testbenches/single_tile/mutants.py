@@ -7,9 +7,10 @@ the mutant (in the role of dual issue on) with this tree's simulator with dual i
 else cases.py must. A few only cost cycles, and the checks of cycles and counters in the
 cases catch those: first_never, first_mask and first_flw_own make an instruction of a pair
 wait where it need not, w2_fdiv_wait does so to an FDIV result, flw_split sends every FLW
-ahead of its FP instruction, and flw_never never pairs an FLW. Each mutant is built at
-level 2, except the p1_ ones: those break the FP write port that the FPU shares with the
-loads below level 2, and are built at level 1. A mutant that is
+ahead of its FP instruction, and flw_never never pairs an FLW; fsw_split and fsw_never do
+the same to FSWs. Each mutant is built at level 2, except the p1_ ones, which break the FP
+write port that the FPU shares with the loads below level 2 and are built at level 1, and
+the fsw_ ones (FSW pairs), built at level 3. A mutant that is
 not caught is a hole in the tests, or cannot change behaviour: pair_branch is the one of that
 kind (a branch as the first instruction of a pair is masked again when a line is written and
 when it is read).
@@ -30,9 +31,9 @@ M = {
  'bypass':      (VC, "assign stall_bypass_fp = id_fp.decode.is_fp_op & stall_bypass_fp_frs;", "assign stall_bypass_fp = id_r.decode.is_fp_op & stall_bypass_fp_frs;"),
  'local_load':  (VC, "((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)", "((id_r.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)"),
  'local_load2': (VC, "|(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)", "|(id_fp.decode.read_frs2 & id_rs2_equal_exe_rd & exe_r.decode.write_frd)"),
- 'sb_src':      (VC, "{id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};", "{id_r.instruction.rd, id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1};"),
+ 'sb_src':      (VC, "id_r.instruction.rd), id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};", "id_r.instruction.rd), id_r.instruction[31:27], id_r.instruction.rs2, id_r.instruction.rs1};"),
  'sb_dest':     (VC, ",.dest_id_i(id_fp.instruction.rd)", ",.dest_id_i(id_r.instruction.rd)"),
- 'sb_reads':    (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{id_r.dual & id_r.decode.write_frd, id_r.decode.read_frs3, id_r.decode.read_frs2, id_r.decode.read_frs1};"),
+ 'sb_reads':    (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{id_r.dual & (id_r.decode.write_frd | id_fsw_first), id_r.decode.read_frs3, id_r.decode.read_frs2, id_r.decode.read_frs1};"),
  'sb_writes':   (VC, ",.op_writes_rf_i(id_fp.decode.write_frd)", ",.op_writes_rf_i(id_r.decode.write_frd)"),
  'fwd1':        (VC, "assign frs1_forward_v = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_wen;", "assign frs1_forward_v = id_fp.decode.read_frs1 & (id_rs1 == float_rf_waddr) & float_rf_wen;"),
  'fwd3':        (VC, "assign frs3_forward_v = id_fp.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;", "assign frs3_forward_v = id_r.decode.read_frs3 & (id_frs3 == float_rf_waddr) & float_rf_wen;"),
@@ -49,7 +50,7 @@ M = {
  'bypass_fpu13':(VC, "|(id_fp.decode.read_frs3 & (id_frs3 == fpu1_rd_r) & fpu1_v_r)", "|(id_r.decode.read_frs3 & (id_frs3 == fpu1_rd_r) & fpu1_v_r)"),
  'local_load3': (VC, "|(id_fp.decode.read_frs3 & id_frs3_equal_exe_rd & exe_r.decode.write_frd));", "|(id_r.decode.read_frs3 & id_frs3_equal_exe_rd & exe_r.decode.write_frd));"),
  'fwd2':        (VC, "assign frs2_forward_v = id_fp.decode.read_frs2 & (id_frs2 == float_rf_waddr) & float_rf_wen;", "assign frs2_forward_v = id_fp.decode.read_frs2 & (id_rs2 == float_rf_waddr) & float_rf_wen;"),
- 'rf_addr':     (VC, ",.r_addr_i({if_fp.instruction[31:27], if_fp.instruction.rs2, if_fp.instruction.rs1})", ",.r_addr_i({instruction[31:27], instruction.rs2, instruction.rs1})"),
+ 'rf_addr':     (VC, ",.r_addr_i({(if_fsw_first ? instruction.rs2 : if_fp.instruction[31:27]), if_fp.instruction.rs2, if_fp.instruction.rs1})", ",.r_addr_i({(if_fsw_first ? instruction.rs2 : instruction[31:27]), instruction.rs2, instruction.rs1})"),
  'rf_read':     (VC, "assign float_rf_read[0] = id_n.fp.decode.read_frs1 & rf_read_en;", "assign float_rf_read[0] = id_n.decode.read_frs1 & rf_read_en;"),
  'pc8':         (VC, "pc_n = dual ? pc_plus8 : pc_plus4;", "pc_n = pc_plus4;"),
  'id_dual':     (VC, "      dual: dual,\n      fp: if_fp,", "      dual: 1'b0,\n      fp: if_fp,"),
@@ -82,8 +83,8 @@ M = {
  'w2_fwd3':     (VC, "assign frs_forward_w2_v[2] = id_fp.decode.read_frs3 & (id_frs3 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[2] = 1'b0;"),
  'w2_fwd_addr': (VC, "assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_w2addr) & float_rf_w2en;", "assign frs_forward_w2_v[0] = id_fp.decode.read_frs1 & (id_frs1 == float_rf_waddr) & float_rf_w2en;"),
  'w2_stall':    (VC, "& (mem_ctrl_r.write_frd | (fpu1_v_r & ~fpu_own_port_lp));", "& fpu1_v_r & ~fpu_own_port_lp;"),
- 'sb_flw_off':  (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{1'b0, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};"),
- 'sb_flw_id':   (VC, "{id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};", "{id_fp.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};"),
+ 'sb_flw_off':  (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};", "{1'b0, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};"),
+ 'sb_flw_id':   (VC, "{(id_fsw_first ? id_r.instruction.rs2 : id_r.instruction.rd), id_fp.instruction[31:27],", "{(id_fsw_first ? id_r.instruction.rs2 : id_fp.instruction.rd), id_fp.instruction[31:27],"),
  'flw_rs1':     (DP, "    & (next_instr_i.rs1 != flw_rd)\n", ""),
  'flw_rs2':     (DP, "    & (next_instr_i.rs2 != flw_rd)\n", ""),
  'flw_rs3':     (DP, "    & ~(fp_reads_rs3 & (next_instr_i[31:27] == flw_rd))\n", ""),
@@ -110,7 +111,19 @@ M = {
  'p1_resp_fpu': (VC, "(flw_wb_ctrl_r.valid | (fpu_float_v_lo & ~fpu_own_port_lp))", "flw_wb_ctrl_r.valid", 1),
  'p1_fpu1_wait': (VC, "(mem_ctrl_r.write_frd | (fpu1_v_r & ~fpu_own_port_lp))", "mem_ctrl_r.write_frd", 1),
  'p1_fpu_port': (VC, "    else if (fpu_float_v_lo & ~fpu_own_port_lp) begin", "    else if (1'b0) begin", 1),
- 'first_flw_own': (VC, "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3,", "{id_r.dual & id_r.decode.write_frd, id_fp.decode.read_frs3,"),
+ 'first_flw_own': (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r, id_fp.decode.read_frs3,", "{id_r.dual & (id_r.decode.write_frd | id_fsw_first), id_fp.decode.read_frs3,"),
+ # FSW pairs (level 3): the pair rule, the third read port, the checks of what the FSW stores
+ 'fsw_never':   (IC, ".fsw_p(dual_issue_p >= 3)", ".fsw_p(dual_issue_p > 3)", 3),
+ 'fsw_fma':     (DP, "wire fsw_side = (instr_i ==? `RV32_FSW_S) & ~fp_reads_rs3;", "wire fsw_side = (instr_i ==? `RV32_FSW_S);", 3),
+ 'fsw_port':    (VC, "(if_fsw_first ? instruction.rs2 : if_fp.instruction[31:27])", "if_fp.instruction[31:27]", 3),
+ 'fsw_port_en': (VC, "(id_n.fp.decode.read_frs3 | (fsw_pair_lp & id_n.dual & id_n.decode.read_frs2))", "id_n.fp.decode.read_frs3", 3),
+ 'fsw_data':    (VC, ".in(id_fsw_first ? float_rf_rdata[2] : float_rf_rdata[1])", ".in(float_rf_rdata[1])", 3),
+ 'fsw_sb':      (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r,", "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r,", 3),
+ 'fsw_sb_id':   (VC, "{(id_fsw_first ? id_r.instruction.rs2 : id_r.instruction.rd),", "{id_r.instruction.rd,", 3),
+ 'fsw_local':   (VC, "    |(id_fsw_first & id_rs2_equal_exe_rd & exe_r.decode.write_frd));", ");", 3),
+ 'fsw_first_dep': (VC, "    | float_dependency_first\n", "", 3),
+ 'fsw_clear_now': (VC, "    | (id_r.decode.is_fp_op\n        ? rs1_sb_clear_now\n        : frs2_sb_clear_now);", "    | (id_r.decode.is_fp_op\n        ? rs1_sb_clear_now\n        : (frs2_sb_clear_now & ~id_fsw_first));", 3),
+ 'fsw_split':   (VC, "  wire stall_id_fp = stall_depend_long_op_fp", "  wire stall_id_fp = (id_fsw_first & ~id_first_done_r) | stall_depend_long_op_fp", 3),
 }
 MODES = [('plain', 40), ('irq', 40), ('far', 24), ('nest', 24)]
 
@@ -142,7 +155,7 @@ def test(name):
         if k != 0:
             what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:2]
             return 'caught in mode %s (%d of %d programs): %s' % (mode, k, n, ' / '.join(w[:150] for w in what))
-        cover = [l for l in r.stdout.splitlines() if l.startswith(('no pairs were issued', 'no FLW pair left'))]
+        cover = [l for l in r.stdout.splitlines() if l.startswith(('no pairs were issued', 'no FLW pair left', 'no FSW pair left'))]
         if cover:
             return 'caught in mode %s by the coverage check: %s' % (mode, cover[0])
     # the directed cases
