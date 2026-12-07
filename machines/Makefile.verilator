@@ -106,12 +106,18 @@ ASCII_TO_ROM_PY = $(BASEJUMP_STL_DIR)/bsg_mem/bsg_ascii_to_rom.py
 # the flat simulators). Verilator can silently flatten a hierarchical block
 # that it cannot keep, so the build fails unless Verilator built a block for
 # each entry of VERILATOR_HIER_REQUIRED (alternatives separated by commas) and
-# the top model calls every block it built.
+# the top model calls every block it built. The recipe first removes the
+# simsc-hier link, so that a build that fails the check leaves no link to the
+# model it rejected. It also removes obj_dir_hier: Verilator 5.054 cannot
+# rebuild a hierarchical model in the directory of an earlier build (it calls
+# itself until it stops, "re-entered 17 levels deep via $VERILATOR_RUNNING").
 VERILATOR_HIERARCHY_VLT ?= $(BSG_MANYCORE_DIR)/machines/verilator_hierarchy.vlt
 VERILATOR_HIER_REQUIRED ?= bsg_manycore_tile_compute_ruche,bsg_manycore_tile_compute_mesh,bsg_manycore_tile_compute bsg_manycore_tile_vcache
 %/simsc-hier : %/Makefile.machine.include $(VSOURCES) $(CSOURCES) $(VINCLUDES) $(VHEADERS) $(VERILATOR_HIERARCHY_VLT)
+	rm -f $@
 	$(call set_verilator_machine_variables,$<)
 	$(eval OBJDIR = obj_dir_hier)
+	rm -rf $(@D)/$(OBJDIR)
 	python $(POD_TRACE_GEN_PY) $(BSG_MACHINE_PODS_X) $(BSG_MACHINE_PODS_Y) > $*/pod_trace.tr
 	python $(ASCII_TO_ROM_PY) $*/pod_trace.tr bsg_tag_boot_rom > $*/bsg_tag_boot_rom.v
 	$(VERILATOR) $(VERILATOR_FLAGS) --hierarchical $(VERILATOR_HIERARCHY_VLT) \
