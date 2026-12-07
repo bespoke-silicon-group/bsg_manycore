@@ -45,7 +45,7 @@ module vanilla_core
     , parameter debug_p=0
 
     // Issue an FP instruction together with the integer instruction before it (1), also when
-    // that one is an FLW (2). See dual_issue_pair.sv.
+    // that one is an FLW (2) or an FSW (3). See dual_issue_pair.sv.
     , parameter dual_issue_p=`BSG_VANILLA_DUAL_ISSUE
   )
   (
@@ -259,6 +259,12 @@ module vanilla_core
   id_fp_signals_s if_fp;
   fp_decode_s if_fp_decode;
 
+  // Dual issue level 3: an FSW in front of an FP instruction reads what it stores through the
+  // third read port of the FP regfile, which the FP instruction does not use (it is not an FMA).
+  // (The first of two instructions that reads an FP register is always an FSW.)
+  localparam bit fsw_pair_lp = (dual_issue_p >= 3);
+  wire if_fsw_first = fsw_pair_lp & dual & decode.read_frs2;
+
   always_comb begin
     if (dual) begin
       if_fp = '{instruction: next_instruction, decode: next_decode};
@@ -394,7 +400,7 @@ module vanilla_core
     ,.w_data_i(float_rf_w_data[0+:float_rf_ws_lp])
 
     ,.r_v_i(float_rf_read)
-    ,.r_addr_i({if_fp.instruction[31:27], if_fp.instruction.rs2, if_fp.instruction.rs1})
+    ,.r_addr_i({(if_fsw_first ? instruction.rs2 : if_fp.instruction[31:27]), if_fp.instruction.rs2, if_fp.instruction.rs1})
     ,.r_data_o(float_rf_rdata)
   );
 
@@ -410,12 +416,14 @@ module vanilla_core
 
   // Dual issue with FLW: two FP destinations are in ID. The FLW's is checked on a fourth
   // source port: a destination and a source wait for the same things in the scoreboard.
-  // (Until the FLW has left: then the load that it waits for can be its own.)
+  // (Until the FLW has left: then the load that it waits for can be its own.) With FSW (level
+  // 3), the same port checks what the FSW stores.
   localparam float_sb_srcs_lp = (dual_issue_p >= 2) ? 4 : 3;
+  wire id_fsw_first = fsw_pair_lp & id_r.dual & id_r.decode.read_frs2;
   wire [3:0][reg_addr_width_lp-1:0] float_sb_src_id =
-    {id_r.instruction.rd, id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};
+    {(id_fsw_first ? id_r.instruction.rs2 : id_r.instruction.rd), id_fp.instruction[31:27], id_fp.instruction.rs2, id_fp.instruction.rs1};
   wire [3:0] float_sb_src_v =
-    {id_r.dual & id_r.decode.write_frd & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};
+    {id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r, id_fp.decode.read_frs3, id_fp.decode.read_frs2, id_fp.decode.read_frs1};
 
   scoreboard #(
     .els_p(RV32_reg_els_gp)
@@ -667,7 +675,7 @@ module vanilla_core
     .expWidth(fpu_recoded_exp_width_gp)
     ,.sigWidth(fpu_recoded_sig_width_gp) 
   ) frs2_to_fn (
-    .in(float_rf_rdata[1])
+    .in(id_fsw_first ? float_rf_rdata[2] : float_rf_rdata[1])
     ,.out(fsw_data)
   );
 
@@ -1441,7 +1449,7 @@ module vanilla_core
   assign int_rf_read[1] = id_n.decode.read_rs2 & rf_read_en;
   assign float_rf_read[0] = id_n.fp.decode.read_frs1 & rf_read_en;
   assign float_rf_read[1] = id_n.fp.decode.read_frs2 & rf_read_en;
-  assign float_rf_read[2] = id_n.fp.decode.read_frs3 & rf_read_en;
+  assign float_rf_read[2] = (id_n.fp.decode.read_frs3 | (fsw_pair_lp & id_n.dual & id_n.decode.read_frs2)) & rf_read_en;
 
   // helpful control signals;
   wire [reg_addr_width_lp-1:0] id_rs1 = id_r.instruction.rs1;
@@ -1495,9 +1503,11 @@ module vanilla_core
   
 
   // stall_depend_local_load (lw, flw, lr, lr.aq)
+  // (An FSW in front of an FP instruction is on the integer side; a lone FSW is on both.)
   assign stall_depend_local_load_int = local_load_in_exe &
     ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_r.decode.write_rd & id_rs1_non_zero)
-    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_r.decode.write_rd & id_rs2_non_zero));
+    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_r.decode.write_rd & id_rs2_non_zero)
+    |(id_fsw_first & id_rs2_equal_exe_rd & exe_r.decode.write_frd));
   assign stall_depend_local_load_fp = local_load_in_exe &
     ((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)
     |(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)
@@ -2222,7 +2232,7 @@ module vanilla_core
 
       // dual issue: the integer side and the FP side need nothing from each other.
       if (id_r.dual) begin
-        assert(~(id_r.decode.is_fp_op | id_r.decode.read_frs2 | id_r.decode.is_imul_op
+        assert(~(id_r.decode.is_fp_op | (id_r.decode.read_frs2 & ~fsw_pair_lp) | id_r.decode.is_imul_op
                  | id_r.decode.is_branch_op | id_r.decode.is_jal_op | id_r.decode.is_jalr_op
                  | id_r.decode.is_csr_op | id_r.decode.is_mret_op))
           else $error("Dual issue: %8x cannot be issued with the next instruction.", id_r.instruction);
@@ -2236,9 +2246,15 @@ module vanilla_core
   // synopsys translate_on
 
 `ifndef BSG_HIDE_FROM_SYNTHESIS
-  // dual issue level 2
+  // dual issue levels 2 and 3
   always_ff @ (negedge clk_i) begin
     if (~reset_i) begin
+      // An FSW in front of an FP instruction: the FP instruction is not an FMA, whose third
+      // operand would need the read port that the FSW uses.
+      if (id_r.dual & id_r.decode.read_frs2) begin
+        assert(fsw_pair_lp & id_r.decode.is_store_op & ~id_fp.decode.read_frs3)
+          else $error("Dual issue: %8x cannot be issued with the next instruction, %8x.", id_r.instruction, id_fp.instruction);
+      end
       // An FLW in front of an FP instruction: the FP instruction neither reads nor writes what
       // it loads.
       if (id_r.dual & id_r.decode.write_frd) begin

@@ -11,7 +11,8 @@
 
 module dual_issue_pair
   import bsg_vanilla_pkg::*;
-  #(parameter flw_p = 0) // FLW can be the first of the two (see below)
+  #(parameter flw_p = 0   // FLW can be the first of the two (see below)
+    , parameter fsw_p = 0) // and FSW (see below)
   (
     input instruction_s instr_i
     , input instruction_s next_instr_i
@@ -20,7 +21,7 @@ module dual_issue_pair
 
   // The first instruction stays on the integer side:
   // - no FSW, which reads the FP regfile, and no MUL, which uses the multiplier of the FPU.
-  //   (FLW: below.)
+  //   (FLW and FSW: below.)
   // - no branch or jump, which may have to cancel the next instruction.
   // - no CSR instruction, which may change the rounding mode or the interrupt enables.
   // Divides, atomics, fences and cache operations are left out to keep this simple.
@@ -75,6 +76,12 @@ module dual_issue_pair
     & ~(fp_reads_rs3 & (next_instr_i[31:27] == flw_rd))
     & (next_instr_i.rd != flw_rd);
 
-  assign dual_o = fp_side & (int_side | ((flw_p != 0) & flw_side));
+  // With fsw_p, the first instruction can also be an FSW, if the second is not an FMA. The FSW
+  // reads the value it stores through the FP regfile's third read port, which only the FMAs use.
+  // It writes no register, and it reads its value before the second instruction can write
+  // that register, so the two need no rule on their registers.
+  wire fsw_side = (instr_i ==? `RV32_FSW_S) & ~fp_reads_rs3;
+
+  assign dual_o = fp_side & (int_side | ((flw_p != 0) & flw_side) | ((fsw_p != 0) & fsw_side));
 
 endmodule
