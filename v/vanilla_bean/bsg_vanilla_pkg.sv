@@ -64,6 +64,7 @@ typedef enum logic [1:0] {
   e_vanilla_cbo_inval
   , e_vanilla_cbo_clean
   , e_vanilla_cbo_flush
+  , e_vanilla_cbo_zero
 } bsg_vanilla_cbo_type_e;
 
 typedef struct packed

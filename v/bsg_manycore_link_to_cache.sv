@@ -110,7 +110,8 @@ module bsg_manycore_link_to_cache
   bsg_manycore_load_info_s load_info;
   assign load_info = packet_lo.payload.load_info_s.load_info;
   
-  wire is_packet_ifetch = (packet_lo.op_v2 == e_remote_load) & load_info.icache_fetch;
+  wire is_packet_ifetch = packet_v_lo & (packet_lo.op_v2 == e_remote_load) & load_info.icache_fetch;
+  wire is_packet_azero = packet_v_lo & (packet_lo.op_v2 == e_cache_op) & (packet_lo.reg_id.cache_op == e_azero);
 
   // An uncached request carries an IO address. It does not select the
   // wh_dest_east_not_west register or the tag_mem, as an EPA does.
@@ -124,11 +125,12 @@ module bsg_manycore_link_to_cache
   bsg_cache_pkt_s cache_pkt;
   assign cache_pkt_o = cache_pkt;
 
-  typedef enum logic [1:0] {
+  typedef enum logic [2:0] {
     RESET
     ,CLEAR_TAG
     ,READY
     ,IFETCH
+    ,AZERO
   } state_e;
 
   state_e state_r, state_n;
@@ -138,8 +140,10 @@ module bsg_manycore_link_to_cache
   assign wh_dest_east_not_west_o = wh_dest_east_not_west_r;
 
   // cache pipeline tracker
-  // 
+  // A cbo.zero is block_size_in_words_p stores of zero; only the last one
+  // returns a packet (ret_v).
   typedef struct packed {
+    logic ret_v;
     bsg_manycore_return_packet_type_e pkt_type;
     logic [4:0] reg_id;
     logic [y_cord_width_p-1:0] y_cord;
@@ -184,9 +188,10 @@ module bsg_manycore_link_to_cache
   );
 
   always_ff @ (posedge clk_i) begin
-    if (state_r == READY || state_r == IFETCH) begin
+    if (state_r == READY || state_r == IFETCH || state_r == AZERO) begin
       if (yumi_i) begin
         tl_info_r <= '{
+          ret_v: ~is_packet_azero | (azero_count_r == block_size_in_words_p-1),
           pkt_type: return_pkt_type,
           reg_id : ((packet_lo.op_v2 == e_remote_store) | (packet_lo.op_v2 == e_remote_uncached_store) | (packet_lo.op_v2 == e_cache_op))
               ? payload_reg_id
@@ -203,13 +208,21 @@ module bsg_manycore_link_to_cache
   
   logic ifetch_count_up;
   logic [icache_block_offset_width_lp-1:0] ifetch_count_r;
+
+  logic azero_count_up;
+  logic [word_offset_width_lp-1:0] azero_count_r;
+
   always_ff @ (posedge clk_i) begin
     if (reset_i) begin
       ifetch_count_r <= '0;
+      azero_count_r <= '0;
     end
     else begin
       if (ifetch_count_up) begin
         ifetch_count_r <= ifetch_count_r + 1'b1;
+      end
+      else if (azero_count_up) begin
+        azero_count_r <= azero_count_r + 1'b1;
       end
     end
   end
@@ -231,6 +244,7 @@ module bsg_manycore_link_to_cache
     return_packet_v_li = 1'b0;  
 
     ifetch_count_up = 1'b0;
+    azero_count_up = 1'b0;
 
     case (state_r)
       RESET: begin
@@ -265,13 +279,12 @@ module bsg_manycore_link_to_cache
       end
 
       READY: begin
-
         // cache pkt
         v_o = packet_v_lo;
-        packet_yumi_li = is_packet_ifetch
+        packet_yumi_li = is_packet_ifetch || is_packet_azero
           ? 1'b0
           : yumi_i;
-    
+
 
         // if two MSBs are ones, then it maps to wh_dest_east_not_west.
         // store-only;
@@ -333,6 +346,7 @@ module bsg_manycore_link_to_cache
                 e_afl: cache_pkt.opcode = AFL;
                 e_aflinv: cache_pkt.opcode = AFLINV;
                 e_ainv: cache_pkt.opcode = AINV;
+                e_azero: cache_pkt.opcode = SM;
                 default: begin
                   cache_pkt.opcode = AFL; // should never happen
                 end
@@ -366,17 +380,25 @@ module bsg_manycore_link_to_cache
           endcase
         end
 
-        cache_pkt.data = packet_lo.payload;
-        cache_pkt.mask = (packet_lo.op_v2 == e_remote_sw)
+        // the payload of a cbo.zero is load info, not data
+        cache_pkt.data = is_packet_azero ? '0 : packet_lo.payload;
+        cache_pkt.mask = (packet_lo.op_v2 == e_remote_sw) || is_packet_azero
           ? 4'b1111
           : packet_lo.reg_id.store_mask_s.mask;
-        
+
         unique case (packet_lo.op_v2)
           e_remote_load: begin
             cache_pkt.addr = {
               packet_lo.addr[link_addr_width_p-2:icache_block_offset_width_lp],
               load_info.icache_fetch ? ifetch_count_r : packet_lo.addr[0+:icache_block_offset_width_lp],
               load_info.part_sel
+            };
+          end
+          e_cache_op: begin
+            cache_pkt.addr = {
+              packet_lo.addr[link_addr_width_p-2:word_offset_width_lp],
+              is_packet_azero ? azero_count_r : packet_lo.addr[0+:word_offset_width_lp],
+              2'b00
             };
           end
           default: begin
@@ -388,16 +410,41 @@ module bsg_manycore_link_to_cache
         endcase
 
         // return pkt
-        return_packet_v_li = v_i;
-        yumi_o = v_i & return_packet_ready_lo;
+        return_packet_v_li = v_i & tv_info_r.ret_v;
+        yumi_o = v_i & (return_packet_ready_lo | ~tv_info_r.ret_v);
 
-        
         ifetch_count_up = (is_packet_ifetch & yumi_i);
-        state_n = is_packet_ifetch
-          ? (yumi_i ? IFETCH : READY)
-          : READY;
+        azero_count_up = (is_packet_azero & yumi_i);
+
+        state_n = (is_packet_ifetch & yumi_i)
+          ? IFETCH
+          : (is_packet_azero & yumi_i)
+            ? AZERO
+            : READY;
       end
 
+      AZERO: begin
+        v_o = packet_v_lo;
+        packet_yumi_li = yumi_i & (azero_count_r == block_size_in_words_p-1);
+
+        // the rest of the cbo.zero stores
+        cache_pkt.opcode = SM;
+        cache_pkt.data = '0;
+        cache_pkt.mask = '1;
+        cache_pkt.addr = {
+          packet_lo.addr[link_addr_width_p-2:word_offset_width_lp],
+          azero_count_r,
+          2'b00
+        };
+
+        // return pkt: requests ahead of the cbo.zero may still be in the cache
+        return_packet_v_li = v_i & tv_info_r.ret_v;
+        yumi_o = v_i & (return_packet_ready_lo | ~tv_info_r.ret_v);
+
+        azero_count_up = yumi_i;
+
+        state_n = packet_yumi_li ? READY : AZERO;
+      end
       IFETCH: begin
         v_o = packet_v_lo;
         packet_yumi_li = yumi_i & (ifetch_count_r == icache_block_size_in_words_p-1);
@@ -412,8 +459,8 @@ module bsg_manycore_link_to_cache
         }; 
        
         // return pkt
-        return_packet_v_li = v_i;
-        yumi_o = v_i & return_packet_ready_lo;
+        return_packet_v_li = v_i & tv_info_r.ret_v;
+        yumi_o = v_i & (return_packet_ready_lo | ~tv_info_r.ret_v);
 
         ifetch_count_up = yumi_i;
         state_n = yumi_i

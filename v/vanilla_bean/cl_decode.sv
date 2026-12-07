@@ -22,11 +22,12 @@ import bsg_manycore_pkg::*;
   , output fp_decode_s fp_decode_o
 );
 
-// Supported Zicbom encodings, decoded straight from the instruction so that
-// other blocks never read decode_o back.
+// Supported Zicbom and Zicboz encodings, decoded straight from the instruction
+// so that other blocks never read decode_o back.
 wire is_cbo_op = (instruction_i ==? `RV32_CBO_INVAL)
                | (instruction_i ==? `RV32_CBO_CLEAN)
-               | (instruction_i ==? `RV32_CBO_FLUSH);
+               | (instruction_i ==? `RV32_CBO_FLUSH)
+               | (instruction_i ==? `RV32_CBO_ZERO);
 
 
 // Op Writes RF -- register file write operation
@@ -489,7 +490,7 @@ end
 
 //+-------------------------------------------------------
 //|
-//|     RISC-V Zicbom cache block management instructions
+//|     RISC-V Zicbom and Zicboz cache block instructions
 //|
 //+-------------------------------------------------------
 
@@ -499,13 +500,14 @@ always_comb begin
   unique casez (instruction_i)
     `RV32_CBO_CLEAN: decode_o.cbo_type = e_vanilla_cbo_clean;
     `RV32_CBO_FLUSH: decode_o.cbo_type = e_vanilla_cbo_flush;
+    `RV32_CBO_ZERO:  decode_o.cbo_type = e_vanilla_cbo_zero;
     default:         decode_o.cbo_type = e_vanilla_cbo_inval; // cbo.inval, or not a CBO
   endcase
 end
 
 // Unsupported ops:
 // mulh, mulhsu, mulhu
-// cbo.zero and reserved encodings in the CBO space
+// reserved encodings in the CBO space
 always_comb begin
   unique casez (instruction_i)
     `RV32_MULH, `RV32_MULHSU, `RV32_MULHU: begin
