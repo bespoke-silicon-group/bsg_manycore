@@ -249,6 +249,8 @@ module vanilla_core_pc_histogram
       if (instr_inc | fp_instr_inc) begin
         if (instr_inc) begin
           vanilla_core_pc_hist_increment(pc_hist_vptr, exe_pc, e_instr);
+          // the ADDI of a pointer bump (dual issue level 4), one word after its load or store
+          if (exe_r.bump) vanilla_core_pc_hist_increment(pc_hist_vptr, exe_pc + 'd4, e_instr);
         end
         if (fp_instr_inc) begin
           vanilla_core_pc_hist_increment(pc_hist_vptr, fp_exe_pc_r, e_fp_instr);

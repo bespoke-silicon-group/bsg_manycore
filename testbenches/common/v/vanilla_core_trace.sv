@@ -26,6 +26,7 @@ module vanilla_core_trace
     , input stall_remote_flw_wb
 
     , input exe_signals_s exe_r
+    , input id_signals_s id_r
     , input id_fp_signals_s id_fp
 
     , input [pc_width_lp-1:0] pc_n
@@ -124,11 +125,16 @@ module vanilla_core_trace
   logic [RV32_instr_width_gp-1:0] fp_exe_instr_r;
   fp_debug_s exe_fp_debug, mem_fp_debug, wb_fp_debug;
 
-  assign exe_fp_debug.pc = exe_r.dual ? exe_r.pc_plus4 : (exe_r.pc_plus4 - 'd4);
-  assign exe_fp_debug.instr = exe_r.dual ? fp_exe_instr_r : exe_r.instruction;
+  // A pointer bump (dual issue level 4) is one entry in EXE, whose 'instruction' is the ADDI.
+  // The ADDI, with its integer write, is in the integer column, one word after the load or
+  // store, which is in the FP column: an FLW writes the FP regfile.
+  logic [RV32_instr_width_gp-1:0] exe_first_instr_r;
+
+  assign exe_fp_debug.pc = (exe_r.dual & ~exe_r.bump) ? exe_r.pc_plus4 : (exe_r.pc_plus4 - 'd4);
+  assign exe_fp_debug.instr = exe_r.bump ? exe_first_instr_r : (exe_r.dual ? fp_exe_instr_r : exe_r.instruction);
 
   // EXE
-  assign exe_debug.pc = exe_r.pc_plus4 - 'd4;
+  assign exe_debug.pc = exe_r.bump ? exe_r.pc_plus4 : (exe_r.pc_plus4 - 'd4);
   assign exe_debug.instr = exe_r.instruction;
   assign exe_debug.branch_or_jump = exe_r.decode.is_branch_op | exe_r.decode.is_jal_op | exe_r.decode.is_jalr_op;
   assign exe_debug.btarget = {{(32-2-pc_width_lp){1'b0}}, pc_n, 2'b00};
@@ -155,6 +161,7 @@ module vanilla_core_trace
     else begin
       if (~stall_all) begin
         fp_exe_instr_r <= id_fp.instruction;
+        exe_first_instr_r <= id_r.instruction;
         mem_fp_debug <= exe_fp_debug;
         wb_fp_debug <= mem_fp_debug;
 

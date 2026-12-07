@@ -142,6 +142,8 @@ module vanilla_core_profiler
   // event signals
   //
   wire instr_inc = (~stall_all) & (exe_r.instruction != '0) & ~exe_r.icache_miss;
+  // a pointer bump (dual issue level 4): EXE has the load or store and the ADDI behind it
+  wire bump_inc = instr_inc & exe_r.bump;
   wire fp_instr_inc = (fp_exe_ctrl_r.fp_decode.is_fpu_float_op
     | fp_exe_ctrl_r.fp_decode.is_fpu_int_op
     | fp_exe_ctrl_r.fp_decode.is_fdiv_op
@@ -183,10 +185,10 @@ module vanilla_core_profiler
   wire fp_exe_inc = fpu_float_inc | fpu_int_inc | fdiv_inc | fsqrt_inc;
 
   // LSU
-  wire local_ld_inc = exe_r.decode.is_load_op & lsu_dmem_v_lo & exe_r.decode.write_rd;
+  wire local_ld_inc = exe_r.decode.is_load_op & lsu_dmem_v_lo & exe_r.decode.write_rd & ~exe_r.bump;
   wire local_st_inc = exe_r.decode.is_store_op & lsu_dmem_v_lo & exe_r.decode.read_rs2;
 
-  wire remote_ld_inc = exe_r.decode.is_load_op & lsu_remote_req_v_lo & exe_r.decode.write_rd;
+  wire remote_ld_inc = exe_r.decode.is_load_op & lsu_remote_req_v_lo & exe_r.decode.write_rd & ~exe_r.bump;
   wire remote_ld_dram_inc = remote_ld_inc & remote_req_o.addr[data_width_p-1]; 
   wire remote_ld_global_inc = remote_ld_inc & (remote_req_o.addr[data_width_p-1-:2] == 2'b01);
   wire remote_ld_group_inc = remote_ld_inc & (remote_req_o.addr[data_width_p-1-:3] == 3'b001);
@@ -527,7 +529,7 @@ module vanilla_core_profiler
     end
     else begin
       stat_r.cycle++;
-         stat_r.instr = stat_r.instr + instr_inc + fp_instr_inc;
+         stat_r.instr = stat_r.instr + instr_inc + fp_instr_inc + bump_inc;
 
       if (stall_all) begin
         if (stall_remote_ld_wb) stat_r.stall_remote_ld_wb++;
@@ -561,6 +563,9 @@ module vanilla_core_profiler
 
         else if (fdiv_inc) stat_r.fdiv++;
         else if (fsqrt_inc) stat_r.fsqrt++;
+
+        // the ADDI of a pointer bump, beside its load or store below
+        if (bump_inc) stat_r.addi++;
 
         // EXE: with dual issue, it can have an instruction while FP_EXE has one.
         if (local_ld_inc) stat_r.local_ld++;
@@ -1090,6 +1095,8 @@ module vanilla_core_profiler
 
           // EXE: with dual issue, it can have an instruction while FP_EXE has one.
           // Such a cycle has two lines.
+          if (bump_inc) print_operation_trace("addi", exe_pc + 'd4);
+
           if (local_ld_inc) print_operation_trace("local_ld", exe_pc);
           else if (local_st_inc) print_operation_trace("local_st", exe_pc);
           else if (remote_ld_dram_inc) print_operation_trace("remote_ld_dram", exe_pc);
