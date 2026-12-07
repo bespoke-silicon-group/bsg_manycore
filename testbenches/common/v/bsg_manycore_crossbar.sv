@@ -51,13 +51,26 @@ module bsg_manycore_crossbar
 
 
   // FWD
-  bsg_manycore_fwd_link_sif_s [num_in_y_p-1:0][num_in_x_p-1:0] fwd_links_in;
-  bsg_manycore_fwd_link_sif_s [num_in_y_p-1:0][num_in_x_p-1:0] fwd_links_out;
+  // Every port is a proc link, and the crossbar is its router, at x = j and
+  // y = i: a request arrives without src_y_cord, as on a row link, and leaves
+  // without x_cord, as on a column link. The crossbar restores the one and
+  // leaves out the other, as bsg_manycore_mesh_node does, so that inside it
+  // carries whole packets.
+  `declare_bsg_ready_and_link_sif_s(packet_width_lp, bsg_manycore_xbar_fwd_link_sif_s);
+  bsg_manycore_xbar_fwd_link_sif_s [num_in_y_p-1:0][num_in_x_p-1:0] fwd_links_in;
+  bsg_manycore_xbar_fwd_link_sif_s [num_in_y_p-1:0][num_in_x_p-1:0] fwd_links_out;
 
   for (genvar i = 0 ; i < num_in_y_p; i++) begin
     for (genvar j = 0 ; j < num_in_x_p; j++) begin
-      assign fwd_links_in[i][j] = links_sif_in[i][j].fwd;
-      assign links_sif_out[i][j].fwd = fwd_links_out[i][j];
+      assign fwd_links_in[i][j].v = links_sif_in[i][j].fwd.v;
+      assign fwd_links_in[i][j].data =
+        `bsg_manycore_row_link_fwd_unpack(links_sif_in[i][j].fwd.data, (y_cord_width_p)'(i), x_cord_width_p, y_cord_width_p);
+      assign fwd_links_in[i][j].ready_and_rev = links_sif_in[i][j].fwd.ready_and_rev;
+
+      assign links_sif_out[i][j].fwd.v = fwd_links_out[i][j].v;
+      assign links_sif_out[i][j].fwd.data =
+        `bsg_manycore_col_link_fwd_pack(fwd_links_out[i][j].data, x_cord_width_p, y_cord_width_p);
+      assign links_sif_out[i][j].fwd.ready_and_rev = fwd_links_out[i][j].ready_and_rev;
     end
   end
 
