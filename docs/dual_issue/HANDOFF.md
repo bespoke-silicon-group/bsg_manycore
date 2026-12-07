@@ -2,7 +2,7 @@
 
 This file carries over a design conversation so that work can continue inside the `bsg_manycore` repository. Read it fully before proposing or writing anything. It is meant to live at `docs/dual_issue/HANDOFF.md`, with the model in `docs/dual_issue/model/`. Unprefixed line numbers such as `:1625` refer to `v/vanilla_bean/vanilla_core.sv` at commit `fe04697c` (28 Nov 2026), before any dual-issue change; re-check them if the tree has moved.
 
-Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID, and then FLW;FP (5.11, 6.2, 11.5). The rebase onto #804, a second review, synthesis and the 16x8 regression, all of 5 Dec 2026, are in 11.6 to 11.8. FSW;FP (level 3, 6 Dec 2026) is in 5.12, 6.3 and 11.9.
+Sections 1 and 3 to 7 are the original design. Sections 2 and 8 to 12 were updated on 29 Nov 2026, after the base int;FP pairing was written and tested, and again after two independent reviews (11.2, 11.3); 5.9 says where the RTL differs from the design. 5.10 and 11.4 came after that, with a change to how the two instructions of a pair leave ID, and then FLW;FP (5.11, 6.2, 11.5). The rebase onto #804, a second review, synthesis and the 16x8 regression, all of 5 Dec 2026, are in 11.6 to 11.8. FSW;FP (level 3, 6 Dec 2026) is in 5.12, 6.3 and 11.9, and the pointer bump (level 4, the same day) in 5.13, 6.4 and 11.10.
 
 ## 1. Goal
 
@@ -16,8 +16,9 @@ Done
 - **The first instruction of a pair does not wait for the second** (5.7, 5.10): it leaves ID by itself when only the FP instruction has to wait. One flop, and 66 lines added and 17 removed in `vanilla_core.sv`. Tested as in 11.4; not reviewed yet.
 - **FLW;FP pairing is in RTL** (5.4, 5.11), as level 2 of the same switch (`+define+BSG_VANILLA_DUAL_ISSUE=2`); level 1 is the base pairing alone. It adds 178 lines and removes 33 in `vanilla_core.sv`, `dual_issue_pair.sv`, `icache.sv`, `regfile.sv`, `regfile_synth.sv`, `scoreboard.sv` and the defines. It is tested (11.5; again after the rebase onto the FP write-order fix of #804, 11.6, and after a second review, 11.7) and measured (6.2).
 - **FSW;FP pairing is in RTL** (5.6, 5.12), as level 3 (`+define+BSG_VANILLA_DUAL_ISSUE=3`): an FSW and the FP instruction after it, if that one is not an FMA. No flop and no port: the FSW reads what it stores through the FP regfile's third read port. It adds 39 lines and removes 14 in `vanilla_core.sv`, `dual_issue_pair.sv`, `icache.sv` and the defines. Tested (11.9) and measured (6.3).
+- **Pointer bumps are in RTL** (5.5, 5.13), as level 4 (`+define+BSG_VANILLA_DUAL_ISSUE=4`): an FLW or FSW and the ADDI right behind it on the same base register go through EXE, MEM and WB as one entry. About 20 flops: the load's FP destination gets a field of its own in EXE and MEM. It adds 88 lines and removes 27 in `vanilla_core.sv`, `bsg_vanilla_pkg.sv`, `dual_issue_pair.sv`, `icache.sv` and the defines. Tested (11.10) and measured (6.4).
 - It is tested in simulation, on and off, and was reviewed independently (section 11). With it off, every regression and random run was cycle for cycle what it was before, and the synthesized core has master's area and slack within the noise of the flow (11.8); the netlists have not been compared.
-- **Synthesized** (11.8): Design Compiler, the core alone, one run per build at 825 ps. Level 2 adds 8.6% to the standard-cell area of level 1 (9.6% to master's), four fifths of it in the FP regfile, and leaves the worst path where level 1 has it: the icache fetch loop, with 10 to 12 ps less slack than on master. Level 3 adds 0.8% to level 2, and its worst path is the same loop, within the noise of the flow (11.9).
+- **Synthesized** (11.8): Design Compiler, the core alone, one run per build at 825 ps. Level 2 adds 8.6% to the standard-cell area of level 1 (9.6% to master's), four fifths of it in the FP regfile, and leaves the worst path where level 1 has it: the icache fetch loop, with 10 to 12 ps less slack than on master. Level 3 adds 0.8% to level 2 and level 4 about 1.6% to level 3, and their worst path is the same loop, within the noise of the flow (11.9, 11.10).
 - The model was checked against the RTL: same cycles per iteration on every loop tried (6.1).
 - Plan steps 1 and 2 were measured as far as this repository allows (8.1, 8.2).
 - Simulation-only modules count both the EXE and the FP_EXE instruction of a cycle: profiler, stall classifier, PC histogram, tracer.
@@ -25,7 +26,6 @@ Done
 
 Not done
 - **Cycle time.** With dual issue on, the core's worst path, the icache fetch loop, has 10 to 12 ps less slack than on master (11.8), so the gate "no cycle-time loss" is not passed. That loss comes with level 1. The tile and the hardened regfile have not been synthesized.
-- Bump (5.5). With the compiler's code only reordered it gains little; most of its gain needs a compiler that moves pointer bumps (6.3).
 - The GCC tune (section 7). Measurements use loops reordered by the model's scheduler.
 - A machine configuration parameter for the feature (section 9).
 
@@ -134,6 +134,8 @@ Built: see 5.11 for what the RTL does. It differs from the first point below in 
 
 ### 5.5 Bump: ADDI on the same pointer rides with FLW/FSW
 
+Built as level 4: see 5.13.
+
 Example: `flw f15,12(x10)` ; `addi x10,x10,16`.
 
 - Because both read the same register, the LSU computes pointer+offset and the idle ALU computes pointer+immediate from the same EXE operand (`exe_r.rs1_val`). No extra adder, no operand mux, no regfile read-address mux, no forwarding change: the bump result is the ordinary ALU result.
@@ -221,6 +223,18 @@ Level 3 of the switch. An FSW and the FP instruction after it go into ID togethe
 - **Cost**: no flop and no port. Two 5-bit 2:1 muxes (the third read address, the register on the scoreboard's fourth port), a 33-bit 2:1 mux and a few gates; 26 lines added and 10 removed in `vanilla_core.sv`.
 - Assertions: an FSW is the first of a pair only at level 3, and never in front of an FMA.
 - Simulation: the bubble classifier charges the wait of an FSW in front for what it stores to what that register waits for.
+
+### 5.13 As built (pointer bump)
+
+Level 4 of the switch. An FLW or FSW and the ADDI right behind it on the same base register go into ID together and leave it together, as one entry in EXE, MEM and WB.
+
+- **The rule** (`dual_issue_pair.sv`, parameter `bump_p`): the first is an FLW or FSW, the second an ADDI whose `rs1` is the base register of the first. The ADDI may write any register, x0 too. Only FLW and FSW: an LW and its ADDI would both write the integer regfile, which has one write port.
+- **EXE**: `instruction` is the ADDI, so the ALU runs it unchanged, on the operand from which the LSU computes the address; `decode` is the load or store's, with `write_rd` set for the ADDI. The load's destination moves into a field of its own (`load_rd`), which the LSU (the register of a remote load), the FP scoreboard (an FLW from the network) and the FP checks against EXE use. MEM has the FLW's destination in a field of its own too (`frd_addr`), for FLW_WB and the FP checks against MEM. These and the ADDI's immediate in ID are the 20 flops.
+- **The ADDI's result** goes to WB like any ALU result, and is forwarded from EXE, MEM and WB. Two places took a load in EXE that writes `rd` for an integer load: the remote load that scores the integer scoreboard, and the wait of an instruction that needs the result of a DMEM load; both leave a bump out. A remote load or store leaves a bubble in MEM, and a DMEM load puts its data in MEM's result: in a bump, MEM keeps the ADDI's result instead.
+- **ID**: the integer scoreboard checks the ADDI's destination (a load from the network or an IDIV on its way to it). The FLW's destination is checked on the FP scoreboard's fourth source port, as at level 2, and what an FSW stores as at level 3; an FSW reads it through the third read port.
+- **The two never split** (5.10): the FP side of ID has nothing to wait for, as the ADDI reads only the base register of the load or store. So the pair also waits for the ADDI's destination, where single issue would have let the load or store go first: an ADDI that writes a register with a load on its way to it. A bump of the load's own pointer never does, as the load waits for that register anyway.
+- Assertions: a bump is an FLW or FSW and an ADDI on its base register, which leave ID together.
+- Simulation: the tracer shows the ADDI, with its integer write, in the integer column and the load or store in the FP column; the profiler counts both and traces the ADDI one word after the load or store; the PC histogram counts the ADDI's PC; the bubble classifier charges a bump's wait for the ADDI's destination to what that register waits for.
 
 ## 6. Performance model and results
 
@@ -331,6 +345,24 @@ Short non-unrolled loops gain about 1%. Loops that cannot hoist loads above stor
 - **The bump** (5.5), in the model only, with the rule the hardware would have (the ADDI bumps the pointer of the FLW or FSW in front of it), on all loops of the corpora: on top of level 3 it takes 0.4 to 1.6% fewer cycles where the compiler's registers and the order of the memory operations are kept, and 1.6 to 3.2% fewer where the compiler may also move a pointer bump over the loads and stores of that pointer and change their offsets. With the registers kept, an ADDI after an FLW alone gives 0.1 to 0.7%: most of the gain is a bump right after the last store through an output pointer (FSW;ADDI), which needs the read path of level 3. The estimates for the bump in section 6 assume that the compiler moves bumps.
 - **`make regress` on the 16x8 pod**, level 3 against level 2: the same verdicts and the same finish times, but for `dual_issue_asm_test`, which has the cases of level 3 (11.9). As GCC orders code today, these programs give level 3 nothing to pair that changes their time.
 
+### 6.4 Pointer bumps on the RTL
+
+`loops.py` with a fifth machine (level 4) and a sixth order, the model's best order for level 4 (the hardware's rule: the ADDI is on the base register of the FLW or FSW in front of it; the other five orders are chosen as in 6.3).
+
+- **Model and RTL give the same cycles per iteration in every case**: 4 corpora x 15 loops x 6 orders x 5 machines, 1,800 comparisons, no difference. Off and levels 1 to 3 take the cycles of 6.3.
+- Measured on the RTL, sum over the 15 loops with local data, each machine on its best order:
+
+| Corpus | Single issue | Level 2 | Level 3 | Level 4 | Speedup, level 4 | Level 4 against level 3 |
+|---|---|---|---|---|---|---|
+| stock GCC 13.2, retuned flags | 499 | 430 | 421 | 417 | 1.197 | -1.0% |
+| group's GCC 9.2, flags as in the repo today (no unrolling) | 160 | 159 | 159 | 159 | 1.006 | 0 |
+| group's GCC 9.2, `-funroll-loops` | 514 | 460 | 452 | 443 | 1.160 | -2.0% |
+| group's GCC 9.2, `-funroll-loops` and variable expansion | 497 | 411 | 403 | 394 | 1.261 | -2.2% |
+
+- Code as compiled: 506 to 504 and 475 to 473 cycles in the unrolled corpora (some FLWs are already followed by the bump of their pointer), the same in the other two. With the data in the DRAM: the cycles of level 3, within a cycle, as compiled and in the best order of each loop.
+- These orders keep the compiler's registers and the order of its memory operations. A compiler that may also move a pointer bump over the loads and stores of that pointer (and change their offsets) gets more from it (6.3).
+- **`make regress` on the 16x8 pod**, level 4 against level 3: the same verdicts; 190 finish at the same time and 6 earlier, `asm_memcpy_dram` by 8.1%, `float_math` by 1.4%, `float_vector` by 0.39%, `float_logf` by 0.32% and two by less than 0.1%; `dual_issue_asm_test`, which has the cases of level 4, later. Unlike level 3, level 4 gains on code as GCC (or a hand-written loop) orders it: an FLW or FSW is often followed by the bump of its pointer.
+
 ## 7. Compiler and software side
 
 - GCC fork: `bespoke-silicon-group/riscv-gcc`, pinned by `riscv-gnu-toolchain` branch `bsg_custom_git_modules` (GCC 9.2.0). The current tune is `gcc/config/riscv/bsg_vanilla_2020.md`: one CPU unit (`bsg_vanilla_2020_alu`) reserved by every instruction, issue rate 1, remote load latency 32, FP local load 3, `fpu_float` 3.
@@ -340,13 +372,13 @@ Short non-unrolled loops gain about 1%. Loops that cannot hoist loads above stor
 
 ## 8. Plan
 
-Where it stands: the gate of step 1 is passed, as the owner says the data is local (section 9; 8.1 has measurements on this repository's kernels); step 2 is measured as far as this repository allows (8.2); steps 3 and 4 are written, tested, reviewed and synthesized (11.7, 11.8); of step 5, FSW;FP is written and tested (5.12, 6.3, 11.9), and the bump is not started.
+Where it stands: the gate of step 1 is passed, as the owner says the data is local (section 9; 8.1 has measurements on this repository's kernels); step 2 is measured as far as this repository allows (8.2); steps 3 and 4 are written, tested, reviewed and synthesized (11.7, 11.8); step 5 is written, tested and synthesized: FSW;FP (5.12, 6.3, 11.9) and the pointer bump (5.13, 6.4, 11.10).
 
 1. **Gate: are the target kernels issue-bound?** No RTL. Run them on today's core with `vanilla_core_profiler` and split cycles into instructions issued versus stalls on DRAM loads. Proceed only if the kernels that matter use local data or can keep about 32 loads in flight.
 2. **Compiler and flags.** These help today's core too. Check with the pair counter in `model/` and confirm no regression on single issue.
 3. **RTL base: int;FP with fill-time pair detect** (7.7%). Parameter off by default, equivalence regression, directed tests, then synthesis. Gate: no cycle-time loss.
 4. **FLW;FP** (14.7%).
-5. **FSW;FP, then the bump** (model: 18.8% and 20.4% with both, section 6). FSW;FP came first, as level 3: it needs no port and gains without help from the compiler; the bump gains most where the compiler moves pointer bumps (6.3).
+5. **FSW;FP, then the bump** (model: 18.8% and 20.4% with both, section 6). FSW;FP came first, as level 3: it needs no port and gains without help from the compiler; the bump, level 4, gains most where the compiler moves pointer bumps (6.3, 6.4).
 
 ### 8.1 Step 1, measured on the kernels in this repository
 
@@ -548,15 +580,31 @@ Run on Linux with the tools of 11.6. "Level 3" adds FSW;FP to level 2 (5.12).
 - **`make regress`, 16x8 pod, VCS**, at level 3: 144 tests and 197 simulations, all pass. Against level 2 (11.8), 196 finish at the same time, and `dual_issue_asm_test`, which has six more cases here, later (2,200,000 against 1,671,000).
 - **Synthesis** (as in 11.8, at 825 ps): level 3 adds 65 um^2 of standard cells to level 2 (0.8%), and its worst path is the icache fetch loop, at -27.6 ps against -23.0 at level 2. A variant that chooses the third port's address and read enable for every FSW, without the pair mark, gave -29.2 ps and 0.3% less standard-cell area than level 2: the few ps are the noise of the flow. Level 2 of this tree gives the figures of 11.8 exactly.
 
+### 11.10 Pointer bumps (level 4), 6 Dec 2026
+
+Run on Linux with the tools of 11.6. "Level 4" adds the pointer bump to level 3 (5.13).
+
+- **Off and levels 1 to 3 are what they were.** In the 427 directed cases and 1,000 random programs (200 per mode), each prints what the level-3 branch (`5fe77ede`) prints at the same level, every trace line with its cycle.
+- **5,000 random programs** (1,000 per mode) at off and levels 1 to 4: no finding. In `plain`, 774,707 bumps were issued at level 4: 305,966 with an FLW from DMEM, 256,530 with a load or store to the network and 212,211 with an FSW to DMEM. The ADDI's result was forwarded from EXE 241,648 times. A bump waited on the integer scoreboard (for its base register or the ADDI's destination) in 469,502 cycles and on the FP scoreboard's fourth port (its FLW's destination, or what its FSW stores) in 1,108,293; a forced integer response met an FLW bump in MEM 156 times. Zeros against random initial values (20 programs, 3,900 runs): no difference.
+- **Directed cases**: 65 more, 427 in all (`cases.py`). 61 run streams of bumps (`flw f; addi x26, x26, 4; fadd.s`): from DMEM, from the DRAM, and FSWs to DMEM that store the sum, under the interrupt in each of 16 cycles, a cold icache, the trace interrupt, freezes and the stress cases. `first-bump-dmem` and `first-bump-dram` run 64 bumps back to back, each FLW off the pointer that the ADDI before it bumped: no more cycles than off, and from DMEM 48 or more fewer (212 against 276). `bump-waw-int` and `bump-waw-fp` make a bump wait for its ADDI's register (a load from the DRAM on its way) or its FLW's (an FDIV or a load from the DRAM), and check that the bump's values stay.
+- **VCS, four-state** (with `xcheck.sv`): the 427 directed cases and 1,000 random programs (200 per mode) at off and levels 1 to 4, no finding, with the cycles of Verilator; level 4 prints what it prints in Verilator, every trace line with its cycle (the directed cases and 200 programs of `plain`).
+- **Mutation check**: 111 mutants, 110 caught; the one that is not is `pair_branch`, as before (11.1). The eighteen new ones break the pair rule (an ADDI on another register: the ALU then adds to the wrong one), what EXE gets (the FLW as its instruction, no write for the ADDI), the load's destination in the LSU, the FP scoreboard and FLW_WB, the ADDI's result in MEM (with a remote and with a DMEM load or store), the two places that leave a bump out of the integer loads, the integer scoreboard's check of the ADDI's destination, the FP checks against EXE and MEM, the FSW's checks against an FLW bump in EXE and MEM, and the fourth scoreboard port for a bump's FLW. `bump_never` is caught by the coverage check, and `bump_stall`, which only costs cycles, by `first-bump-dmem`.
+- **icache alone**: lines of 2 to 16 words at levels 1 to 4, with an FLW or FSW followed by an ADDI on its base register (a bump at level 4) and an FLW followed by an ADDI on another register (never a pair): passes in Verilator and VCS.
+- **4x2 pod, VCS**: `dual_issue_asm_test` has seven more cases (23 to 29: a bump at each place in a line, FSW bumps back to back, an ADDI that writes another register or x0 that is read right after, bumps with the FLW from and the FSW to the DRAM, a bump that waits for its ADDI's register and one that waits for its FLW's, a branch in front and a jump to the ADDI, and two that are not bumps) and finishes at 2,663,000, 2,632,000, 2,621,000, 2,612,000 and 2,602,000 at levels 0 to 4. `flw_write_order_asm_test` and the 33 interrupt tests pass at each level, at level 4 with the finish times of level 3. `simv-profile` and `simv-pc-histogram` build and run at level 4.
+- **Profiler**: over 200 random programs, the bubbles that the classifier leaves unknown are 1,153, 1,168 and 1,199 at off, level 3 and level 4; at level 4 with the classifier before this change, 2,627.
+- **Loops**: 6.4.
+- **`make regress`, 16x8 pod, VCS**, at level 4: 144 tests and 197 simulations, all pass. Against level 3 (11.9), 190 finish at the same time, 6 earlier (6.4) and `dual_issue_asm_test`, which has seven more cases here, later (2,760,000 against 2,200,000).
+- **Synthesis** (as in 11.8, at 825 ps; levels 3 and 4 of this tree): level 4 adds 131 um^2 of standard cells to level 3 (1.6%) and 34 flops (20 in ID, EXE and MEM, the rest where Design Compiler retimed the FPU), and its worst path is the icache fetch loop, at -28.1 ps against -24.1 at level 3. Level 3 of this tree, the same logic as in 11.9, gives -24.1 ps and 1.5% less standard-cell area than it did there: the differences are the noise of the flow.
+
 ## 12. Where things are
 
 In the repository (branch `dual-issue`):
 - RTL: `v/vanilla_bean/{dual_issue_pair,icache,vanilla_core,bsg_vanilla_pkg}.sv`, `bsg_vanilla_defines.svh`; for level 2 also `regfile.sv`, `regfile_synth.sv` and `scoreboard.sv`.
 - Simulation: `testbenches/common/v/vanilla_core_{profiler,trace,pc_histogram}.sv`, `vanilla_exe_bubble_classifier.sv`.
-- Tests on a pod: `software/spmd/dual_issue_asm_test` (cases 10 to 16 for level 2, 17 to 22 for level 3), `software/spmd/interrupt_tests/trace_dual_issue_test.S`, and cases 3 and 4 of `software/spmd/flw_write_order_asm_test` for level 2.
+- Tests on a pod: `software/spmd/dual_issue_asm_test` (cases 10 to 16 for level 2, 17 to 22 for level 3, 23 to 29 for level 4), `software/spmd/interrupt_tests/trace_dual_issue_test.S`, and cases 3 and 4 of `software/spmd/flw_write_order_asm_test` for level 2.
 - Single-tile testbench: `testbenches/single_tile` (see its `README.md`): the testbench, the program generator, the random, directed and initial-value checks, the comparison of dual issue on with off, the pair counters and the mutation check.
 - icache unit test: `testbenches/icache`. The FP regfile's two write ports alone: `testbenches/regfile`.
-- Build a machine with dual issue on: `make VERILATOR="verilator +define+BSG_VANILLA_DUAL_ISSUE=1" ...` in `machines/` (`VCS="vcs +define+..."` for VCS); `=2` for FLW;FP as well, `=3` for FSW;FP too.
+- Build a machine with dual issue on: `make VERILATOR="verilator +define+BSG_VANILLA_DUAL_ISSUE=1" ...` in `machines/` (`VCS="vcs +define+..."` for VCS); `=2` for FLW;FP as well, `=3` for FSW;FP too, `=4` for pointer bumps.
 
 Kept outside the repository, with review package 00000134 and the ones after it:
 - `perf/`: `loops.py` (model versus RTL, on the single-tile testbench), `loops_dram.py` (the same loops with their data in the DRAM), `model_corpus.py`, `split_study.py`, `corpus/` (kernels built with the group's GCC 9.2).
