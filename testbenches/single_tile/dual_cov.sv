@@ -1,8 +1,8 @@
 // Dual-issue event counters, bound into vanilla_core when the RTL has dual issue (build.sh).
 // Printed at the end with +cov as [DUALCOV]; the first counter is pairs issued. [DUALLEVEL] is
 // the level of dual issue that the core was built with.
-module tile_tb_dual_cov (input clk_i, input reset_i, input [31:0] level, input [46:0] ev);
-  localparam n = 47;
+module tile_tb_dual_cov (input clk_i, input reset_i, input [31:0] level, input [54:0] ev);
+  localparam n = 55;
   longint cnt [n];
   bit reset_seen = 0;
   always @(posedge clk_i) if (reset_i === 1'b1) reset_seen <= 1'b1;
@@ -16,8 +16,20 @@ module tile_tb_dual_cov (input clk_i, input reset_i, input [31:0] level, input [
   end
 endmodule
 bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(reset_i), .level(dual_issue_p), .ev({
+`ifdef TILE_TB_BUMP
+   (mem_ctrl_r.write_rd & mem_ctrl_r.write_frd & int_remote_load_resp_force_i) // 54 a forced integer response while an FLW bump is in MEM
+  ,(id_bump & stall_id & float_src_dependency[3])                          // 53 a pointer bump waits for the FLW's destination
+  ,(id_bump & stall_id & int_dependency)                                    // 52 a pointer bump waits on the integer scoreboard
+  ,(exe_bump & (has_forward_data_rs1[0] | has_forward_data_rs2[0]) & id_issue) // 51 the ADDI's result forwarded from EXE
+  ,(exe_bump & lsu_dmem_v_lo & lsu_dmem_w_lo & ~stall_all)                  // 50 a pointer bump with a store to DMEM
+  ,(exe_bump & lsu_remote_req_v_lo & ~stall_all)                            // 49 ... with a remote load or store
+  ,(exe_bump & local_load_in_exe & ~stall_all)                              // 48 ... with an FLW from DMEM
+  ,(id_bump & id_issue)                                                     // 47 pointer bumps issued
+`else // RTL without pointer bumps
+   8'b0
+`endif
 `ifdef TILE_TB_FSW_PAIR
-   (id_r.dual & id_issue & id_fsw_first & (id_fp.instruction.rd == id_rs2)) // 46 FSW pair whose FP instruction writes what the FSW stores
+  ,(id_r.dual & id_issue & id_fsw_first & (id_fp.instruction.rd == id_rs2)) // 46 FSW pair whose FP instruction writes what the FSW stores
   ,(exe_r.dual & exe_r.decode.read_frs2 & lsu_remote_req_v_lo & ~stall_all) // 45 an FSW and its FP instruction issued together, the FSW is remote
   ,(exe_r.dual & exe_r.decode.read_frs2 & lsu_dmem_v_lo & ~stall_all)       // 44 the same, the FSW is local
   ,(id_fsw_first & ~id_first_done_r & stall_id & (float_src_dependency[3] | frs2_sb_clear_now)) // 43 an FSW in front waits on the FP scoreboard
@@ -26,7 +38,7 @@ bind vanilla_core tile_tb_dual_cov tile_tb_dual_cov_i (.clk_i(clk_i), .reset_i(r
   ,(id_first_only & id_fsw_first & ~stall_all & ~flush)                     // 40 an FSW leaves ID before its FP instruction
   ,(id_r.dual & id_issue & id_fsw_first)                                    // 39 FSW pairs issued
 `else // RTL without FSW pairs
-   8'b0
+  ,8'b0
 `endif
 `ifdef TILE_TB_FP_W2
   ,(fdiv_fsqrt_yumi_li & float_rf_w2en & (fdiv_fsqrt_fflags_lo != '0) & (fpu_float_fflags_lo != '0)

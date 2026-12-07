@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed cases for the single-tile testbench.
 
-362 small programs. Each runs a stream of "integer instruction, then FP instruction"
+427 small programs. Each runs a stream of "integer instruction, then FP instruction"
 sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs rarely reach:
   irq-72 .. irq-199   a remote interrupt arrives in each of 128 consecutive cycles of the
                       stream; exactly one is taken and mret returns to the recorded mepc
@@ -57,12 +57,26 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
                       more cycles than off
   fsw-together        64 FSW pairs in which nothing waits: at level 3 nearly all must leave ID
                       together
+  bump-..., bumpr-..., bumpw-...
+                      the situations of the first cases with a stream of pointer bumps: an FLW
+                      off x26 and the ADDI that adds 4 to x26, then an fadd.s of what the bump
+                      before loaded. The FLWs load from DMEM (bump) or the DRAM (bumpr); in bumpw
+                      an FSW stores the sum in f1 instead, and two stored values are loaded back
+  first-bump-dmem, first-bump-dram
+                      64 pointer bumps back to back, each FLW off the pointer that the ADDI
+                      before it bumped: with dual issue on, they may not take more cycles than
+                      off, and from DMEM they must save 48 or more at level 4
+  bump-waw-int, bump-waw-fp
+                      pointer bumps whose ADDI writes a register that a load from the DRAM is on
+                      its way to, or whose FLW loads a register that an FDIV or a load from the
+                      DRAM is on its way to: the pair waits, and the bump's value stays
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
 exactly what this tree prints. With --on (this tree with dual issue on, once per level),
 pairs must have been issued; where an FLW can be the first of a pair (level 2), nearly all
-FLWs of the flw and flwr streams must have been, and where an FSW can (level 3), nearly all
-FSWs of the fsw and fswr streams.
+FLWs of the flw and flwr streams must have been, where an FSW can (level 3), nearly all
+FSWs of the fsw and fswr streams, and where a pointer bump can (level 4), nearly all
+bumps of the bump streams.
 
 usage: cases.py [--sim SIM] [--ref SIM] [--on SIM ...] [--case TAG ...] [--jobs N]
 Files are written to $BUILD/cases (default build/cases). The exit status is 1 on any finding.
@@ -80,6 +94,9 @@ def flw_value(n): return float(n % 32 + 1)       # what the FLW of pair n loads
 FLW_WORD = {'flw': 512, 'flwr': 32}              # where the 32 values are: DMEM word (x2 points to word 512), DRAM word
 FSW_WORD = {'fsw': 544, 'fswr': 64}              # where the FSW streams store: DMEM word, DRAM word
 FSW_BASE = {'fsw': 2, 'fswr': 3}                 # and the base register (x2 is DMEM word 512, x3 DRAM word 0)
+# the pointer bump streams: x26 walks a table of 64 values (two copies of the 32): from DMEM word 512 or
+# DRAM word 32; the stores of bumpw go to DMEM words 576 and up
+BUMP_TABLE = {'bump': (2, 0), 'bumpr': (3, 32), 'bumpw': (2, 64)}
 
 def program(kind, offset=0, style='int'):
     p = rv.Prog()
@@ -94,6 +111,9 @@ def program(kind, offset=0, style='int'):
     p.li(2, rv.DMEM_BASE); p.li(3, rv.DRAM_BASE); p.li(4, rv.HOST); p.li(24, 0x3f800000)
     for f in range(32): p.fmv_w_x(f, 24)      # every FP register is 1.0
     p.li(20, 1); p.csr(1, 0, rv.CSR_CREDIT, 20)
+    if style in BUMP_TABLE:
+        base, word = BUMP_TABLE[style]
+        p.addi(26, base, 4 * word)
     def align(off=0):
         while len(p.items) % 4 != off: p.emit(rv.NOP)
     npairs = [0]
@@ -103,6 +123,16 @@ def program(kind, offset=0, style='int'):
         if style == 'int':
             p.addi(10, 10, 1)
             p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 2))   # fadd.s f1, f1, f2
+        elif style in BUMP_TABLE:
+            if style == 'bumpw':
+                # fsw f1, the sum so far; addi x26, x26, 4; fadd.s f1, f1, f2
+                p.emit(rv.S(rv.STOREFP, 2, 26, 1, 0)); p.emit(rv.I(rv.OPI, 0, 26, 26, 4))
+                p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, 2)); p.emit(rv.NOP)
+            else:
+                # flw f3 or f2 in turn, off x26; addi x26, x26, 4; fadd.s f1, f1, <the one loaded before>
+                load, add = (3, 2) if n % 2 == 0 else (2, 3)
+                p.emit(rv.I(rv.LOADFP, 2, load, 26, 0)); p.emit(rv.I(rv.OPI, 0, 26, 26, 4))
+                p.emit(rv.R(rv.OPFP, 0, 0, 1, 1, add)); p.emit(rv.NOP)
         elif style in FSW_WORD:
             # fsw f1, the sum so far; fadd.s f1, f1, f2, which writes what the FSW stores
             word = FSW_WORD[style] + n % 32 - (512 if style == 'fsw' else 0)
@@ -125,6 +155,16 @@ def program(kind, offset=0, style='int'):
         p.label('back'); p.jal(0, 'dump')
         align()
         p.label('changed'); p.emit(rv.NOP); p.emit(rv.NOP); p.emit(rv.NOP); p.jal(0, 'back')
+    elif kind.startswith('first-bump'):
+        # flw f8, 0(x26); addi x26, x26, 4; flw f9, 0(x26); addi x26, x26, 4: each FLW is off the
+        # pointer that the ADDI right before it bumped
+        base, word = (3, 32) if kind.endswith('dram') else (2, 0)
+        p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)
+        p.addi(26, base, 4 * word)
+        align()
+        for k in range(32):
+            p.emit(rv.I(rv.LOADFP, 2, 8, 26, 0)); p.emit(rv.I(rv.OPI, 0, 26, 26, 4))
+            p.emit(rv.I(rv.LOADFP, 2, 9, 26, 0)); p.emit(rv.I(rv.OPI, 0, 26, 26, 4))
     elif kind.startswith('first-fsw'):
         # flw f8; addi; fsw f9; fadd.s f1, f1, f8: the fadd.s waits for the FLW, its FSW does not
         base = 3 if kind.endswith('dram') else 2
@@ -188,6 +228,29 @@ def program(kind, offset=0, style='int'):
         for k in range(64):
             p.emit(rv.S(rv.STOREFP, 2, 2, 16 + k % 8, 4 * (64 + k % 32)))              # fsw f(16 + k%8)
             p.emit(rv.R(rv.OPFP, 0, 0, 24 + k % 4, 24 + k % 4, 2))                     # fadd.s f(24+k%4) += f2
+    elif kind == 'bump-waw-int':
+        # lw x10 from the DRAM, then a bump whose ADDI writes x10 from x26: it waits for the load,
+        # and the ADDI's value stays; x26 follows x10
+        p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)
+        p.addi(26, 2, 0)
+        align()
+        for k in range(16):
+            p.lw(10, 4 * k, 3)                                  # x10 from the DRAM
+            p.emit(rv.I(rv.LOADFP, 2, 8, 26, 0))                # flw f8, 0(x26)
+            p.emit(rv.I(rv.OPI, 0, 10, 26, 4))                  # addi x10, x26, 4: waits for the load
+            p.emit(rv.I(rv.OPI, 0, 26, 10, 0))                  # addi x26, x10, 0
+    elif kind == 'bump-waw-fp':
+        # an FDIV or a load from the DRAM on its way to f8 or f9, then a bump whose FLW loads it
+        p.li(20, 4); p.csr(1, 0, rv.CSR_CREDIT, 20)
+        p.addi(26, 2, 0)
+        align()
+        for k in range(16):
+            f = 8 + k % 2
+            if k % 4 < 2: p.emit(rv.R(rv.OPFP, 0, 0x0c, f, 2, 3))              # fdiv.s f8/f9, f2, f3
+            else: p.emit(rv.I(rv.LOADFP, 2, f, 3, 4 * k))                       # flw f8/f9 from the DRAM
+            p.emit(rv.I(rv.LOADFP, 2, f, 26, 0))                # flw f8/f9, 0(x26): waits for it
+            p.emit(rv.I(rv.OPI, 0, 26, 26, 4))                  # addi x26, x26, 4
+            p.emit(rv.NOP)
     elif kind == 'fdiv-flags':
         p.li(24, 0x7f7fffff); p.fmv_w_x(3, 24)                       # f3 = the largest float
         p.li(24, 0); p.fmv_w_x(10, 24)                               # f10 = +0.0
@@ -219,6 +282,9 @@ def program(kind, offset=0, style='int'):
             pair()
         p.csr(2, 19, rv.CSR_FFLAGS, 0)
     # what was stored, loaded back into f8 and f9 (FSW streams) or f10 and f11 (fsw-flw)
+    if style == 'bumpw':
+        p.emit(0x0000000f)
+        p.emit(rv.I(rv.LOADFP, 2, 8, 2, 4 * 64)); p.emit(rv.I(rv.LOADFP, 2, 9, 2, 4 * 95))
     if style in FSW_WORD:
         p.emit(0x0000000f)
         lo = FSW_WORD[style] - (512 if style == 'fsw' else 0)
@@ -285,6 +351,21 @@ def specifications():
     yield 'first-fsw-dram', 'int', 'first-fsw-dram', ['+lat=30'], 0, []
     yield 'first-fsw-dmem', 'int', 'first-fsw-dmem', ['+lat=4'], 0, []
     yield 'fsw-together', 'int', 'fsw-together', ['+lat=4'], 0, []
+    # the stream of pointer bumps (level 4)
+    for style in ('bump', 'bumpr', 'bumpw'):
+        for t in range(72, 200, 8):
+            yield 'irq', style, '%s-irq-%d' % (style, t), ['+lat=4'], 0, [(t, 0, 0x3fff, 1)]
+        yield 'dense', style, style + '-cold', ['+icache_words=0', '+lat=50', '+jitter=30', '+burst=4', '+bp_fwd=60', '+reorder', '+seed=217'], 0, []
+    for offset in range(4):
+        yield 'trace', 'bump', 'bump-trace-%d' % offset, ['+lat=80', '+jitter=30', '+reorder', '+seed=91'], offset, []
+    for lat in [0, 15, 120]:
+        yield 'stress', 'bumpr', 'bumpr-stress-%d' % lat, ['+lat=%d' % lat, '+jitter=10', '+burst=8', '+bp_fwd=80', '+reorder', '+seed=713'], 0, []
+    for t in [85, 95, 105]:
+        yield 'dense', 'bump', 'bump-freeze-%d' % t, ['+lat=4'], 0, [(t, 0, 0x8000, 1), (t + 40, 0, 0x8000, 0)]
+    yield 'first-bump-dmem', 'int', 'first-bump-dmem', ['+lat=4'], 0, []
+    yield 'first-bump-dram', 'int', 'first-bump-dram', ['+lat=30'], 0, []
+    yield 'bump-waw-int', 'int', 'bump-waw-int', ['+lat=30'], 0, []
+    yield 'bump-waw-fp', 'int', 'bump-waw-fp', ['+lat=30'], 0, []
 
 def flw_pairs(kind, style, npairs):
     """how many FLWs (FSWs) must have been the first of a pair, at least (level 2; 3)"""
@@ -295,6 +376,7 @@ def flw_pairs(kind, style, npairs):
 
 def pair_level(kind, style, npairs):
     """the lowest level of dual issue at which the case issues pairs, or None if it need not"""
+    if style in BUMP_TABLE or kind.startswith(('bump-', 'first-bump')): return 4                     # pointer bumps
     if style in FSW_WORD or kind.startswith(('first-fsw', 'fsw-')): return 3                         # FSW;FP pairs
     if style in ('flw', 'flwr') or kind.startswith('first-flw') or kind == 'flw-together': return 2   # FLW;FP pairs
     if npairs or kind in ('first-dram', 'first-dmem'): return 1             # integer;FP pairs
@@ -302,14 +384,16 @@ def pair_level(kind, style, npairs):
 
 def expected_f1(kind, style, npairs):
     """f1 at the end, as the hex digits of the dump."""
+    if kind.startswith('first-bump'): return '3f800000'
     if kind.startswith('first'):
         # 1.0 plus the 1.0 that each fadd.s on f1 adds: 64 of them, or 32 behind FLW pairs;
         # the mixed stream leaves f1 alone (its sums are in f4 to f7, of which f4 is dumped)
         return '3f800000' if kind == 'first-flw-mixed' else '42040000' if 'flw' in kind else '42820000'
-    if style == 'int' or style in FSW_WORD:
+    if style == 'int' or style in FSW_WORD or style == 'bumpw':
         # 1.0 plus one for every fadd.s of the stream: 2.0, 17.0, 33.0 or 65.0
         return {'live': '40000000', 'trace': '41880000', 'fdiv-wait': '3f800000', 'fdiv-flags': '3f800000', 'forced-flwbusy': '3f800000',
-                'flw-together': '3f800000', 'fsw-together': '3f800000', 'fsw-flw': '42040000'}.get(kind, '42820000')
+                'flw-together': '3f800000', 'fsw-together': '3f800000', 'fsw-flw': '42040000',
+                'bump-waw-int': '3f800000', 'bump-waw-fp': '3f800000'}.get(kind, '42820000')
     # every FP register starts as 1.0 (f3 as 0.0 in the stress cases, for their fdiv)
     f = {1: 1.0, 2: 1.0, 3: 0.0 if kind == 'stress' else 1.0}
     for n in range(npairs):
@@ -322,6 +406,18 @@ def expected_stored(kind, style, npairs, mem):
     """{FP register: hex digits} for the stored values that are loaded back at the end"""
     if kind == 'fsw-flw':
         return {10: '%08x' % f32_bits(flw_value(0)), 11: '%08x' % f32_bits(flw_value(31))}
+    if kind == 'bump-waw-int':
+        return {8: '%08x' % f32_bits(flw_value(15))}
+    if kind.startswith('first-bump'):
+        return {8: '%08x' % f32_bits(flw_value(62)), 9: '%08x' % f32_bits(flw_value(63))}
+    if kind == 'bump-waw-fp':
+        return {8: '%08x' % f32_bits(flw_value(14)), 9: '%08x' % f32_bits(flw_value(15))}
+    if style == 'bumpw':
+        # pair n stores 1.0 + n into word n of the store area; the pointer does not wrap
+        w = {k: mem[k] for k in (0, 31)}
+        for n in range(npairs):
+            if n in w: w[n] = f32_bits(1.0 + n)
+        return {8: '%08x' % w[0], 9: '%08x' % w[31]}
     if style not in FSW_WORD: return {}
     # pair n stores f1 before its fadd.s: 1.0 + n; a word nobody stored to keeps what it had
     w = {k: mem[k] for k in (0, 31)}
@@ -345,7 +441,11 @@ def generate(root):
         if kind == 'forced-flwbusy': dmem[512:528] = [f32_bits(k + 2.0) for k in range(16)]
         if kind == 'flw-together': dmem[512:544] = values
         if kind == 'fsw-flw': dmem[512:544] = values; dram[32:64] = values
-        stored = expected_stored(kind, style, npairs, (dmem if style == 'fsw' else dram)[FSW_WORD.get(style, 0):] if style in FSW_WORD else None)
+        if style in ('bump', 'bumpr') or kind.startswith(('bump-', 'first-bump')): dmem[512:576] = values + values; dram[32:96] = values + values
+        if style in FSW_WORD: area = (dmem if style == 'fsw' else dram)[FSW_WORD[style]:]
+        elif style == 'bumpw': area = dmem[576:]
+        else: area = None
+        stored = expected_stored(kind, style, npairs, area)
         rv.write_words(d + '/dmem.hex', dmem)
         rv.write_words(d + '/dram.hex', dram)
         if kind == 'live':
@@ -386,6 +486,10 @@ def one(job):
         # a pair must not be slower than its two instructions one after the other
         if kind.startswith('first') and x['finish'] is not None and dg['new']['finish'] is not None and x['finish'] > dg['new']['finish']:
             res.append((s, 'takes %d cycles, more than the %d of this tree with dual issue off' % (x['finish'], dg['new']['finish'])))
+        # and where nothing waits, a pointer bump saves the cycle of its ADDI: 64 of them from DMEM
+        if kind == 'first-bump-dmem' and x['level'] >= 4 and not dg['new']['level'] and x['finish'] is not None \
+                and dg['new']['finish'] is not None and x['finish'] > dg['new']['finish'] - 48:
+            res.append((s, 'takes %d cycles: 64 pointer bumps should save 48 or more of the %d with dual issue off' % (x['finish'], dg['new']['finish'])))
         # counter 36 of dual_cov.sv: an FDIV result and an FPU result in one cycle. With one write
         # port (level 1) the FDIV waits for a cycle without one; at level 2 it does not
         if kind == 'fdiv-wait' and x['dualcov']:
@@ -432,6 +536,19 @@ def one(job):
                 res.append((s, 'only %d FSWs left ID before their FP instruction, not 60 or more' % c[40]))
             if kind == 'fsw-together' and c[44] < 60:
                 res.append((s, 'only %d FSW pairs left ID together, not 60 or more' % c[44]))
+        if x['level'] >= 4 and x['dualcov']:
+            c = x['dualcov']
+            # 47: pointer bumps issued; 52 and 53: a bump that waits for its ADDI's register, or its FLW's
+            if paired is not None and style in BUMP_TABLE and c[47] < paired:
+                res.append((s, 'only %d pointer bumps were issued, not %d or more' % (c[47], paired)))
+            if kind.startswith('first-bump') and c[47] < 60:
+                res.append((s, 'only %d pointer bumps were issued, not 60 or more' % c[47]))
+            if kind == 'bump-waw-int' and c[52] < 8:
+                res.append((s, 'a pointer bump waited on the integer scoreboard in %d cycles only' % c[52]))
+            if kind == 'bump-waw-fp' and c[53] < 8:
+                res.append((s, 'a pointer bump waited for the register of its FLW in %d cycles only' % c[53]))
+        if kind == 'bump-waw-int' and x['host'].count('[HOST] epa=000010a data=%08x' % (rv.DMEM_BASE + 64)) != 1:
+            res.append((s, 'x10 at the end is not %08x' % (rv.DMEM_BASE + 64)))
     if 'ref' in dg:
         a, b = printed(outs['new']), printed(outs['ref'])
         if a != b: res.append(('ref', 'does not print what this tree prints: ' + first_diff(a, b)))

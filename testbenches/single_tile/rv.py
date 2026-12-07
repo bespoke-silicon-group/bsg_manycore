@@ -453,6 +453,113 @@ class Gen:
         else: self.flw(g, 3)
         self.fsw(self.fother(g)); self.fp_use_nf(g)
 
+    # ---- pointer bumps (level 4): an FLW or FSW, and right behind it an ADDI on the same base
+    # register. A core with dual issue for them issues the two together, as one entry in EXE.
+    # The pointer is x25 (the scratch register of the AMO, LR and jump snippets), set up within
+    # the windows around x2 (DMEM) and x3 (DRAM), and kept there: at most 96 bytes away, so that
+    # an offset of 24 more reaches no further than the other snippets do.
+    def bump_setup(self):
+        at = self.r.randrange(-64, 64, 4)
+        self.p.addi(25, self.r.choice([2, 2, 3]), at)
+        return at
+    def bump_mem(self, f=None, store=None):
+        # an FLW or FSW off x25; returns the FP register it loads or stores
+        r = self.r
+        k = r.randrange(-24, 28, 4)
+        if store is None: store = r.random() < 0.4
+        f = f if f is not None else (self.fsrc() if store else self.fdst())
+        if store: self.p.emit(S(STOREFP, 2, 25, f, k))
+        else: self.p.emit(I(LOADFP, 2, f, 25, k))
+        return f
+    def bump_addi(self, at, rd=25):
+        # the ADDI behind it: bumps x25 (returns where it points now), or writes rd from it
+        r = self.r
+        if rd == 25:
+            step = r.choice([4, 8, 16, -4, -8, 12])
+            if not -96 <= at + step <= 96: step = -step
+            self.p.emit(I(OPI, 0, 25, 25, step))
+            return at + step
+        self.p.emit(I(OPI, 0, rd, 25, r.randrange(-2048, 2048)))
+        return at
+    def s_bump_run(self):
+        # pointer bumps back to back, as a scheduled loop body would have, sometimes with FP
+        # instructions between them
+        r = self.r
+        at = self.bump_setup()
+        for _ in range(r.randrange(2, 7)):
+            self.bump_mem()
+            at = self.bump_addi(at)
+            if r.random() < 0.4: r.choice([self.s_fp_arith, self.s_fp_fma, self.s_pair])()
+    def s_bump_rd(self):
+        # the ADDI writes another register (or x0), which is read 0 to 3 instructions later
+        r = self.r
+        at = self.bump_setup()
+        d = self.dst()
+        self.bump_mem()
+        self.bump_addi(at, d)
+        for _ in range(r.choice([0, 0, 1, 2, 3])): r.choice([self.s_alu_imm, self.s_lload, self.s_fp_arith])()
+        k = r.randrange(4)
+        if k == 0: self.p.emit(R(OP, 0, 0, self.dst(), d, self.src()))
+        elif k == 1: self.p.emit(R(OP, 0, 0, self.dst(), self.src(), d))
+        elif k == 2: self.p.emit(S(STORE, 2, 2, d, self.off(4)))
+        else: self.p.fmv_w_x(self.fdst(), d)
+    def s_bump_use(self):
+        # right behind a pointer bump, or 1 to 3 instructions later, x25 is the base of a load or
+        # store (its new value is forwarded), or the FLW's register is read
+        r = self.r
+        at = self.bump_setup()
+        f = self.bump_mem()
+        at = self.bump_addi(at)
+        for _ in range(r.choice([0, 0, 1, 2, 3])): r.choice([self.s_alu_imm, self.s_fp_arith])()
+        k = r.randrange(4)
+        if k == 0: self.p.emit(I(LOAD, 2, self.dst(), 25, r.randrange(-24, 28, 4)))
+        elif k == 1: self.bump_mem(); self.bump_addi(at)
+        elif k == 2: self.p.emit(R(OP, 0, 0, self.dst(), 25, self.src()))
+        else: self.fp_use(f)
+    def s_bump_wait(self):
+        # a pointer bump that waits: for a load from the DRAM to the ADDI's register, for an FDIV or
+        # a load from the DRAM to the FLW's register, for what the FSW stores (an FPU result, an
+        # FLW from DMEM or the DRAM), or for x25 itself (a load from DMEM); or two bumps in a row
+        r = self.r
+        at = self.bump_setup()
+        k = r.randrange(5)
+        if k == 0:
+            d = self.dst()
+            self.p.emit(I(LOAD, 2, d, 3, self.off(4)))
+            self.bump_mem(); self.bump_addi(at, d)
+        elif k == 1:
+            f = self.fdst()
+            if r.random() < 0.5: self.p.emit(R(OPFP, self.rm(), 0x0c, f, self.fsrc(), self.fsrc()))
+            else: self.flw(f, 3)
+            self.bump_mem(f, False); self.bump_addi(at)
+        elif k == 2:
+            f = self.fdst()
+            kk = r.randrange(3)
+            if kk == 0: self.p.emit(R(OPFP, self.rm(), r.choice([0x00, 0x04, 0x08]), f, self.fsrc(), self.fsrc()))
+            else: self.flw(f, 2 if kk == 1 else 3)
+            self.bump_mem(f, True); self.bump_addi(at)
+        elif k == 3:
+            # x25 loaded from DMEM right before: the pair waits for the load
+            o = self.off(4)
+            self.p.addi(24, 2, at)
+            self.p.emit(S(STORE, 2, 2, 24, o))
+            self.p.emit(I(LOAD, 2, 25, 2, o))
+            self.bump_mem(); self.bump_addi(at)
+        else:
+            self.bump_mem(); self.bump_addi(at)
+            self.bump_mem(); self.bump_addi(at)
+    def s_bump_near(self):
+        # looks like a pointer bump but is not one: the ADDI adds to another register, or the ADDI
+        # comes first
+        r = self.r
+        at = self.bump_setup()
+        if r.random() < 0.5:
+            self.bump_mem()
+            self.p.emit(I(OPI, 0, self.dst(), self.src(), r.randrange(-2048, 2048)))
+        else:
+            self.p.emit(I(OPI, 0, 25, 25, 4))
+            self.bump_mem()
+
     def s_trace_toggle(self):
         # turn the trace interrupt on or off right before a pair
         self.p.emit(U(LUI, 24, 0x20))
@@ -504,14 +611,18 @@ class Gen:
         w = self.pairs
         return [(self.s_fsw_pair, 2 * w), (self.s_fsw_pair_run, w), (self.s_fsw_war, w), (self.s_fsw_produce, 3 * w),
                 (self.s_fsw_alone, w)]
+    def bump_table(self):
+        w = self.pairs
+        return [(self.s_bump_run, 3 * w), (self.s_bump_rd, w), (self.s_bump_use, 2 * w), (self.s_bump_wait, 2 * w),
+                (self.s_bump_near, w)]
     def simple(self):
         t = self.simple_table()
         f = self.r.choices([x[0] for x in t], weights=[x[1] for x in t])[0]
         f()
-        # FLW and FSW pairs come beside the other snippets, as often as if they were in the table,
-        # so that they take nothing from the integer;FP pairs
+        # FLW and FSW pairs and pointer bumps come beside the other snippets, as often as if they
+        # were in the table, so that they take nothing from the integer;FP pairs
         if self.profile != 'int' and self.pairs:
-            for ft in (self.flw_table(), self.fsw_table()):
+            for ft in (self.flw_table(), self.fsw_table(), self.bump_table()):
                 fw = sum(x[1] for x in ft)
                 if self.r.random() < fw / (fw + sum(x[1] for x in t)):
                     self.r.choices([x[0] for x in ft], weights=[x[1] for x in ft])[0]()

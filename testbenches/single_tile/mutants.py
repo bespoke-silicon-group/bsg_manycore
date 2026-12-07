@@ -10,7 +10,8 @@ wait where it need not, w2_fdiv_wait does so to an FDIV result, flw_split sends 
 ahead of its FP instruction, and flw_never never pairs an FLW; fsw_split and fsw_never do
 the same to FSWs. Each mutant is built at level 2, except the p1_ ones, which break the FP
 write port that the FPU shares with the loads below level 2 and are built at level 1, and
-the fsw_ ones (FSW pairs), built at level 3. A mutant that is
+the fsw_ ones (FSW pairs), built at level 3, and the bump_ ones (pointer bumps), built at
+level 4; bump_stall only costs cycles. A mutant that is
 not caught is a hole in the tests, or cannot change behaviour: pair_branch is the one of that
 kind (a branch as the first instruction of a pair is masked again when a line is written and
 when it is read).
@@ -54,7 +55,7 @@ M = {
  'rf_read':     (VC, "assign float_rf_read[0] = id_n.fp.decode.read_frs1 & rf_read_en;", "assign float_rf_read[0] = id_n.decode.read_frs1 & rf_read_en;"),
  'pc8':         (VC, "pc_n = dual ? pc_plus8 : pc_plus4;", "pc_n = pc_plus4;"),
  'id_dual':     (VC, "      dual: dual,\n      fp: if_fp,", "      dual: 1'b0,\n      fp: if_fp,"),
- 'exe_dual':    (VC, "      dual: id_r.dual & ~id_first_only,\n      rs1_val: rs1_val_to_exe,", "      dual: 1'b0,\n      rs1_val: rs1_val_to_exe,"),
+ 'exe_dual':    (VC, "      dual: id_r.dual & ~id_first_only,\n      bump: id_bump,", "      dual: 1'b0,\n      bump: id_bump,"),
  'fp_decode':   (VC, "      fp_decode: if_fp_decode,", "      fp_decode: fp_decode,"),
  'branch_mask': (IC, "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr & ~is_jal_instr;", "assign dual_o = dual_en_i & lower_sign_out & ~is_jal_instr;"),
  'jal_mask':    (IC, "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr & ~is_jal_instr;", "assign dual_o = dual_en_i & lower_sign_out & ~is_branch_instr;"),
@@ -120,10 +121,30 @@ M = {
  'fsw_data':    (VC, ".in(id_fsw_first ? float_rf_rdata[2] : float_rf_rdata[1])", ".in(float_rf_rdata[1])", 3),
  'fsw_sb':      (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r,", "{id_r.dual & id_r.decode.write_frd & ~id_first_done_r,", 3),
  'fsw_sb_id':   (VC, "{(id_fsw_first ? id_r.instruction.rs2 : id_r.instruction.rd),", "{id_r.instruction.rd,", 3),
- 'fsw_local':   (VC, "    |(id_fsw_first & id_rs2_equal_exe_rd & exe_r.decode.write_frd));", ");", 3),
+ 'fsw_local':   (VC, "    |(id_fsw_first & id_rs2_equal_exe_load_rd & exe_r.decode.write_frd));", ");", 3),
  'fsw_first_dep': (VC, "    | float_dependency_first\n", "", 3),
  'fsw_clear_now': (VC, "    | (id_r.decode.is_fp_op\n        ? rs1_sb_clear_now\n        : frs2_sb_clear_now);", "    | (id_r.decode.is_fp_op\n        ? rs1_sb_clear_now\n        : (frs2_sb_clear_now & ~id_fsw_first));", 3),
  'fsw_split':   (VC, "  wire stall_id_fp = stall_depend_long_op_fp", "  wire stall_id_fp = (id_fsw_first & ~id_first_done_r) | stall_depend_long_op_fp", 3),
+ # pointer bumps (level 4): the pair rule, what EXE gets, the two destinations through EXE and MEM
+ 'bump_never':  (IC, ".bump_p(dual_issue_p >= 4)", ".bump_p(dual_issue_p > 4)", 4),
+ 'bump_ptr':    (DP, "    & (next_instr_i.rs1 == instr_i.rs1);", ";", 4),
+ 'bump_instr':  (VC, "instruction: id_bump ? id_fp.instruction : id_r.instruction,", "instruction: id_r.instruction,", 4),
+ 'bump_wr':     (VC, "exe_n_decode.write_rd = id_r.decode.write_rd | id_bump;", "exe_n_decode.write_rd = id_r.decode.write_rd;", 4),
+ 'bump_lsu_rd': (VC, ",.exe_rd_i(exe_load_rd)", ",.exe_rd_i(exe_r.instruction.rd)", 4),
+ 'bump_score':  (VC, "    ? fp_exe_ctrl_r.rd\n    : exe_load_rd;", "    ? fp_exe_ctrl_r.rd\n    : exe_r.instruction.rd;", 4),
+ 'bump_frd':    (VC, "        rd_addr: mem_frd", "        rd_addr: mem_ctrl_r.rd_addr", 4),
+ 'bump_remote': (VC, "      if (exe_bump) begin\n        mem_ctrl_n.rd_addr = exe_r.instruction.rd;", "      if (1'b0) begin\n        mem_ctrl_n.rd_addr = exe_r.instruction.rd;", 4),
+ 'bump_local':  (VC, "local_load: local_load_in_exe & ~exe_bump,", "local_load: local_load_in_exe,", 4),
+ 'bump_int_load': (VC, "wire exe_int_load = exe_r.decode.write_rd & ~exe_bump;", "wire exe_int_load = exe_r.decode.write_rd;", 4),
+ 'bump_sb_dest': (VC, ",.dest_id_i(id_bump ? id_fp.instruction.rd : id_r.instruction.rd)", ",.dest_id_i(id_r.instruction.rd)", 4),
+ 'bump_sb_wr':  (VC, ",.op_writes_rf_i(id_r.decode.write_rd | id_bump)", ",.op_writes_rf_i(id_r.decode.write_rd)", 4),
+ 'bump_exe_cmp': (VC, "wire id_frs1_equal_exe_rd = (id_frs1 == exe_load_rd);", "wire id_frs1_equal_exe_rd = (id_frs1 == exe_r.instruction.rd);", 4),
+ 'bump_mem_cmp': (VC, "wire id_frs2_equal_mem_rd = (id_frs2 == mem_frd);", "wire id_frs2_equal_mem_rd = (id_frs2 == mem_ctrl_r.rd_addr);", 4),
+ 'bump_fsw_mem': (VC, "wire id_rs2_equal_mem_frd = bump_lp ? (id_rs2 == mem_frd) : id_rs2_equal_mem_rd;", "wire id_rs2_equal_mem_frd = id_rs2_equal_mem_rd;", 4),
+ 'bump_fsw_exe': (VC, "wire id_rs2_equal_exe_load_rd = bump_lp ? (id_rs2 == exe_load_rd) : id_rs2_equal_exe_rd;", "wire id_rs2_equal_exe_load_rd = id_rs2_equal_exe_rd;", 4),
+ 'bump_flw_dep': (VC, "{id_r.dual & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r,", "{id_r.dual & ~id_bump & (id_r.decode.write_frd | id_fsw_first) & ~id_first_done_r,", 4),
+ # this one only costs cycles: a reader of the ADDI's result waits as if it came from the load
+ 'bump_stall':  (VC, "    ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_int_load & id_rs1_non_zero)", "    ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_r.decode.write_rd & id_rs1_non_zero)", 4),
 }
 MODES = [('plain', 40), ('irq', 40), ('far', 24), ('nest', 24)]
 
@@ -155,7 +176,7 @@ def test(name):
         if k != 0:
             what = [l.strip() for l in r.stdout.splitlines() if l.startswith('   ')][:2]
             return 'caught in mode %s (%d of %d programs): %s' % (mode, k, n, ' / '.join(w[:150] for w in what))
-        cover = [l for l in r.stdout.splitlines() if l.startswith(('no pairs were issued', 'no FLW pair left', 'no FSW pair left'))]
+        cover = [l for l in r.stdout.splitlines() if l.startswith(('no pairs were issued', 'no FLW pair left', 'no FSW pair left', 'no pointer bump'))]
         if cover:
             return 'caught in mode %s by the coverage check: %s' % (mode, cover[0])
     # the directed cases

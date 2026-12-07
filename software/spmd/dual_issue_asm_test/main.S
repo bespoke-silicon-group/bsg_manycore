@@ -1,6 +1,7 @@
 // Dual issue: an integer instruction and the FP instruction after it are issued in the same
 // cycle, when both are in one line of the icache (v/vanilla_bean/dual_issue_pair.sv). At
 // level 2 the first one can also be an FLW (cases 10 to 16), at level 3 an FSW (cases 17 to 22).
+// At level 4 an FLW or FSW also goes with the ADDI that bumps its base register (cases 23 to 29).
 // This test puts such pairs where the two halves could get in each other's way, and checks
 // what they compute. It must pass with dual issue off and at every level.
 
@@ -19,6 +20,7 @@ dmem_data:
   .float 9.0, 10.0, 11.0, 12.0 // at 12
   .word 0, 0                   // at 28
   .word 0, 0, 0, 0, 0, 0, 0, 0, 0 // at 36 to 68
+  .word 0, 0, 0, 0             // at 72 to 84
 
 // x31 is the number of the case, which the fail packet carries.
 .macro expect_x reg, val
@@ -483,6 +485,162 @@ dmem_data:
   lw x5, 44(x10)
   expect_x x5, 0           // nothing was stored
   expect_f f5, 0x40000000  // 2.0
+
+// 23: a pointer bump, an FLW and the ADDI on its base register behind it, at each place in a
+//     line. Each ADDI's result is the base of the next FLW.
+  li x31, 23
+  addi x12, x10, 12
+  .balign 16
+  flw f5, 0(x12)
+  addi x12, x12, 4
+  nop
+  nop
+
+  nop
+  flw f6, 0(x12)
+  addi x12, x12, 4
+  nop
+
+  nop
+  nop
+  flw f7, 0(x12)
+  addi x12, x12, 4
+
+  sub x5, x12, x10
+  expect_x x5, 24
+  expect_f f5, 0x41100000  // 9.0
+  expect_f f6, 0x41200000  // 10.0
+  expect_f f7, 0x41300000  // 11.0
+
+// 24: FSW pointer bumps back to back: each FSW stores through the pointer that the ADDI before
+//     it bumped.
+  li x31, 24
+  addi x12, x10, 72
+  .balign 16
+  fsw f1, 0(x12)
+  addi x12, x12, 4
+  fsw f2, 0(x12)
+  addi x12, x12, 4
+
+  fsw f3, 0(x12)
+  addi x12, x12, 4
+  nop
+  nop
+
+  lw x5, 72(x10)
+  lw x6, 76(x10)
+  lw x7, 80(x10)
+  expect_x x5, 0x3f800000  // 1.0
+  expect_x x6, 0x40000000  // 2.0
+  expect_x x7, 0x40400000  // 3.0
+
+// 25: the ADDI of a bump writes another register, or x0, and the next instruction reads it.
+  li x31, 25
+  addi x12, x10, 12
+  .balign 16
+  flw f5, 0(x12)
+  addi x13, x12, 100
+  add x14, x13, x13
+  nop
+
+  flw f6, 4(x12)
+  addi x0, x12, 100
+  add x15, x0, x13
+  nop
+
+  sub x5, x13, x10
+  sub x6, x14, x13
+  sub x6, x6, x10
+  sub x7, x15, x13
+  expect_x x5, 112
+  expect_x x6, 112
+  expect_x x7, 0
+  expect_f f5, 0x41100000  // 9.0
+  expect_f f6, 0x41200000  // 10.0
+
+// 26: bumps with the FLW from the DRAM and the FSW to the DRAM: the ADDI's result still goes
+//     to the register file, and is read right after.
+  li x31, 26
+  mv x12, x11
+  .balign 16
+  flw f5, 0(x12)
+  addi x12, x12, 4
+  flw f6, 0(x12)
+  addi x12, x12, 12
+
+  fsw f5, 0(x12)
+  addi x12, x12, 4
+  sub x13, x12, x11
+  nop
+
+  lw x5, 16(x11)
+  expect_x x13, 20
+  expect_x x5, 0x40a00000  // 5.0
+  expect_f f5, 0x40a00000  // 5.0
+  expect_f f6, 0x40c00000  // 6.0
+
+// 27: the ADDI of a bump writes a register that a load from the DRAM is on its way to, and the
+//     FLW of another loads a register that an FDIV is on its way to: each bump waits, and its
+//     own value stays.
+  li x31, 27
+  addi x12, x10, 12
+  .balign 16
+  lw x13, 0(x11)
+  flw f5, 0(x12)
+  addi x13, x12, 4
+  nop
+
+  fdiv.s f6, f3, f2
+  flw f6, 4(x12)
+  addi x12, x12, 8
+  nop
+
+  sub x5, x13, x10
+  sub x6, x12, x10
+  expect_x x5, 16
+  expect_x x6, 20
+  expect_f f5, 0x41100000  // 9.0
+  expect_f f6, 0x41200000  // 10.0, not 1.5
+
+// 28: a taken branch in front of a bump, then a jump to its ADDI.
+  li x31, 28
+  addi x12, x10, 12
+  fmv.s f5, f1
+  .balign 16
+  beq x0, x0, 8f
+  flw f5, 0(x12)
+  addi x12, x12, 4
+  nop
+
+8:
+  sub x5, x12, x10
+  expect_x x5, 12          // nothing was bumped
+  expect_f f5, 0x3f800000  // 1.0: nothing was loaded
+  .balign 16
+  j 9f
+  flw f5, 0(x12)
+9:
+  addi x12, x12, 4
+  nop
+
+  sub x5, x12, x10
+  expect_x x5, 16          // the ADDI only
+  expect_f f5, 0x3f800000  // 1.0: nothing was loaded
+
+// 29: an FLW and an ADDI on another register, and an ADDI in front of an FLW: not bumps.
+  li x31, 29
+  addi x12, x10, 12
+  addi x13, x10, 16
+  .balign 16
+  flw f5, 0(x12)
+  addi x13, x13, 4
+  addi x12, x12, 4
+  flw f6, 0(x12)
+
+  sub x5, x13, x10
+  expect_x x5, 20
+  expect_f f5, 0x41100000  // 9.0
+  expect_f f6, 0x41200000  // 10.0
 
 pass:
   bsg_asm_finish(IO_X_INDEX, 0)
