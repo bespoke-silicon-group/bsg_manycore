@@ -4,10 +4,14 @@
 // every instance in the machine uses that model:
 // - the compute tile (core, endpoint, router and barrier): the tiles of a pod
 //   share one. A machine has the ruche or the mesh tile, as its network
-//   configuration says, and Verilator builds only the one it instantiates;
+//   configuration says, and Verilator builds only the one it instantiates.
+//   bsg_manycore_tile_compute is the single tile that replaces both once the
+//   mesh and ruche pods are combined; Verilator ignores an entry whose module
+//   the design does not have;
 // - bsg_manycore_tile_vcache, the whole vcache tile (router, link_to_cache,
 //   bsg_cache, DMA to wormhole and wormhole router): the vcaches share one.
 // Only the testbench and the wiring between tiles stay in the top model.
 hier_block -module "bsg_manycore_tile_compute_ruche"
 hier_block -module "bsg_manycore_tile_compute_mesh"
+hier_block -module "bsg_manycore_tile_compute"
 hier_block -module "bsg_manycore_tile_vcache"
