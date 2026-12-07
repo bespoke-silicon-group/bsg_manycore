@@ -20,6 +20,13 @@
 `define icache_format_width(tag_width_mp, block_size_in_words_mp) \
    (tag_width_mp+(block_size_in_words_mp*$bits(icache_instr_s)))
 
+// Dual issue (see dual_issue_pair.sv) is off, unless the build defines this:
+// 1 = an FP instruction with the integer instruction before it; 2 = also with an FLW before it;
+// 3 = also with an FSW before it.
+`ifndef BSG_VANILLA_DUAL_ISSUE
+`define BSG_VANILLA_DUAL_ISSUE 0
+`endif
+
 // FPU recoded Constants
 `define FPU_RECODED_ONE   33'h080000000
 `define FPU_RECODED_ZERO  33'h0
