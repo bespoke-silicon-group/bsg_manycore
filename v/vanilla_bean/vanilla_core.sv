@@ -45,7 +45,8 @@ module vanilla_core
     , parameter debug_p=0
 
     // Issue an FP instruction together with the integer instruction before it (1), also when
-    // that one is an FLW (2) or an FSW (3). See dual_issue_pair.sv.
+    // that one is an FLW (2) or an FSW (3); and an FLW or FSW with the ADDI that bumps its
+    // pointer (4). See dual_issue_pair.sv.
     , parameter dual_issue_p=`BSG_VANILLA_DUAL_ISSUE
   )
   (
@@ -263,6 +264,9 @@ module vanilla_core
   // third read port of the FP regfile, which the FP instruction does not use (it is not an FMA).
   // (The first of two instructions that reads an FP register is always an FSW.)
   localparam bit fsw_pair_lp = (dual_issue_p >= 3);
+  // Dual issue level 4: an FLW or FSW and the ADDI that bumps its base register, a pointer bump.
+  // The two go down the integer side as one: the ALU runs the ADDI, the LSU the load or store.
+  localparam bit bump_lp = (dual_issue_p >= 4);
   wire if_fsw_first = fsw_pair_lp & dual & decode.read_frs2;
 
   always_comb begin
@@ -333,6 +337,8 @@ module vanilla_core
 
   //  int scoreboard
   //
+  // In a pointer bump the ADDI writes rd (the load writes an FP register, the store none).
+  wire id_bump = bump_lp & id_r.dual & ~id_fp.decode.is_fp_op;
   logic int_dependency;
   logic int_sb_score;
   logic [reg_addr_width_lp-1:0] int_sb_score_id;
@@ -349,10 +355,10 @@ module vanilla_core
     ,.reset_i(reset_i)
   
     ,.src_id_i({id_r.instruction.rs2, id_r.instruction.rs1})
-    ,.dest_id_i(id_r.instruction.rd)
+    ,.dest_id_i(id_bump ? id_fp.instruction.rd : id_r.instruction.rd)
 
     ,.op_reads_rf_i({id_r.decode.read_rs2, id_r.decode.read_rs1})
-    ,.op_writes_rf_i(id_r.decode.write_rd)
+    ,.op_writes_rf_i(id_r.decode.write_rd | id_bump)
 
     ,.score_i(int_sb_score)
     ,.score_id_i(int_sb_score_id)
@@ -738,6 +744,10 @@ module vanilla_core
 
 
 
+  // In a pointer bump (level 4) 'instruction' is the ADDI; the load's destination is load_rd.
+  wire exe_bump = bump_lp & exe_r.bump;
+  wire [reg_addr_width_lp-1:0] exe_load_rd = bump_lp ? exe_r.load_rd : exe_r.instruction.rd;
+
   // ALU
   //
   logic [data_width_p-1:0] alu_result;
@@ -828,7 +838,7 @@ module vanilla_core
     ,.exe_decode_i(exe_r.decode)
     ,.exe_rs1_i(exe_r.rs1_val)
     ,.exe_rs2_i(exe_r.rs2_val)
-    ,.exe_rd_i(exe_r.instruction.rd)
+    ,.exe_rd_i(exe_load_rd)
     ,.mem_offset_i(exe_r.mem_addr_op2)
     ,.pc_plus4_i(exe_r.pc_plus4)
     ,.icache_miss_i(exe_r.icache_miss)
@@ -1463,15 +1473,18 @@ module vanilla_core
   wire id_rs1_non_zero = id_rs1 != '0;
   wire id_rs2_non_zero = id_rs2 != '0;
   wire id_rd_non_zero = id_rd != '0;
-  wire int_remote_load_in_exe = remote_req_in_exe & exe_r.decode.is_load_op & exe_r.decode.write_rd;
+  // (a load in EXE that writes rd is an integer load, but in a pointer bump, where the ADDI does)
+  wire exe_int_load = exe_r.decode.write_rd & ~exe_bump;
+  wire int_remote_load_in_exe = remote_req_in_exe & exe_r.decode.is_load_op & exe_int_load;
   wire float_remote_load_in_exe = remote_req_in_exe & exe_r.decode.is_load_op & exe_r.decode.write_frd;
   wire fdiv_fsqrt_in_fp_exe = fp_exe_ctrl_r.fp_decode.is_fdiv_op | fp_exe_ctrl_r.fp_decode.is_fsqrt_op;
   wire remote_credit_pending = (out_credits_used_i != '0);
   wire id_rs1_equal_exe_rd = (id_rs1 == exe_r.instruction.rd);
   wire id_rs2_equal_exe_rd = (id_rs2 == exe_r.instruction.rd);
-  wire id_frs1_equal_exe_rd = (id_frs1 == exe_r.instruction.rd);
-  wire id_frs2_equal_exe_rd = (id_frs2 == exe_r.instruction.rd);
-  wire id_frs3_equal_exe_rd = (id_frs3 == exe_r.instruction.rd);
+  wire id_frs1_equal_exe_rd = (id_frs1 == exe_load_rd);
+  wire id_frs2_equal_exe_rd = (id_frs2 == exe_load_rd);
+  wire id_frs3_equal_exe_rd = (id_frs3 == exe_load_rd);
+  wire id_rs2_equal_exe_load_rd = bump_lp ? (id_rs2 == exe_load_rd) : id_rs2_equal_exe_rd;
   wire id_rs1_equal_fp_exe_rd = (id_rs1 == fp_exe_ctrl_r.rd);
   wire id_rs2_equal_fp_exe_rd = (id_rs2 == fp_exe_ctrl_r.rd);
   wire id_frs1_equal_fp_exe_rd = (id_frs1 == fp_exe_ctrl_r.rd);
@@ -1479,9 +1492,12 @@ module vanilla_core
   wire id_frs3_equal_fp_exe_rd = (id_frs3 == fp_exe_ctrl_r.rd);
   wire id_rs1_equal_mem_rd = (id_rs1 == mem_ctrl_r.rd_addr);
   wire id_rs2_equal_mem_rd = (id_rs2 == mem_ctrl_r.rd_addr);
-  wire id_frs1_equal_mem_rd = (id_frs1 == mem_ctrl_r.rd_addr);
-  wire id_frs2_equal_mem_rd = (id_frs2 == mem_ctrl_r.rd_addr);
-  wire id_frs3_equal_mem_rd = (id_frs3 == mem_ctrl_r.rd_addr);
+  // an FLW's destination in MEM (rd_addr is the ADDI's in a pointer bump)
+  wire [reg_addr_width_lp-1:0] mem_frd = bump_lp ? mem_ctrl_r.frd_addr : mem_ctrl_r.rd_addr;
+  wire id_frs1_equal_mem_rd = (id_frs1 == mem_frd);
+  wire id_frs2_equal_mem_rd = (id_frs2 == mem_frd);
+  wire id_frs3_equal_mem_rd = (id_frs3 == mem_frd);
+  wire id_rs2_equal_mem_frd = bump_lp ? (id_rs2 == mem_frd) : id_rs2_equal_mem_rd;
   wire id_rs1_equal_wb_rd = (id_rs1 == wb_ctrl_r.rd_addr);
   wire id_rs2_equal_wb_rd = (id_rs2 == wb_ctrl_r.rd_addr);
 
@@ -1505,9 +1521,9 @@ module vanilla_core
   // stall_depend_local_load (lw, flw, lr, lr.aq)
   // (An FSW in front of an FP instruction is on the integer side; a lone FSW is on both.)
   assign stall_depend_local_load_int = local_load_in_exe &
-    ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_r.decode.write_rd & id_rs1_non_zero)
-    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_r.decode.write_rd & id_rs2_non_zero)
-    |(id_fsw_first & id_rs2_equal_exe_rd & exe_r.decode.write_frd));
+    ((id_r.decode.read_rs1  & id_rs1_equal_exe_rd & exe_int_load & id_rs1_non_zero)
+    |(id_r.decode.read_rs2  & id_rs2_equal_exe_rd & exe_int_load & id_rs2_non_zero)
+    |(id_fsw_first & id_rs2_equal_exe_load_rd & exe_r.decode.write_frd));
   assign stall_depend_local_load_fp = local_load_in_exe &
     ((id_fp.decode.read_frs1 & id_frs1_equal_exe_rd & exe_r.decode.write_frd)
     |(id_fp.decode.read_frs2 & id_frs2_equal_exe_rd & exe_r.decode.write_frd)
@@ -1545,7 +1561,7 @@ module vanilla_core
     ((id_rs2_equal_fp_exe_rd & fp_exe_ctrl_r.fp_decode.is_fpu_float_op)
     |((id_rs2 == fpu1_rd_r) & fpu1_v_r)
     |((id_rs2 == fpu_float_rd_lo) & fpu_float_v_lo)
-    |(id_rs2_equal_mem_rd & mem_ctrl_r.write_frd)
+    |(id_rs2_equal_mem_frd & mem_ctrl_r.write_frd)
     |((id_rs2 == flw_wb_ctrl_r.rd_addr) & flw_wb_ctrl_r.valid));
     
 
@@ -1763,6 +1779,14 @@ module vanilla_core
   assign stall_barrier = id_r.decode.is_barrecv_op & (barrier_data_i != barrier_data_o);
 
   // ID -> EXE
+  // In a pointer bump (level 4), EXE gets the ADDI as its instruction, which the ALU runs, and
+  // the load or store's decode, which then writes rd as well.
+  decode_s exe_n_decode;
+  always_comb begin
+    exe_n_decode = id_r.decode;
+    exe_n_decode.write_rd = id_r.decode.write_rd | id_bump;
+  end
+
   // update npc_r, when the pipeline is not stalled, and there is a valid instruction in EXE/FP_EXE;
   always_comb begin
     // common case
@@ -1770,9 +1794,11 @@ module vanilla_core
       pc_plus4: id_r.pc_plus4,
       valid: id_r.valid,
       pred_or_jump_addr: id_r.pred_or_jump_addr,
-      instruction: id_r.instruction,
-      decode: id_r.decode,
+      instruction: id_bump ? id_fp.instruction : id_r.instruction,
+      decode: exe_n_decode,
       dual: id_r.dual & ~id_first_only,
+      bump: id_bump,
+      load_rd: id_r.instruction.rd,
       rs1_val: rs1_val_to_exe,
       // rs2_val carries csr load values
       // if csr addr matches any of fcsr addr, then fcsr_data_v_lo will be asserted.
@@ -1808,6 +1834,8 @@ module vanilla_core
           instruction: '0,
           decode: '0,
           dual: 1'b0,
+          bump: 1'b0,
+          load_rd: '0,
           rs1_val: '0,
           rs2_val: '0,
           mem_addr_op2: '0,
@@ -1885,20 +1913,22 @@ module vanilla_core
   assign float_sb_score = ~stall_all & (fdiv_fsqrt_in_fp_exe | float_remote_load_in_exe);
   assign float_sb_score_id = fdiv_fsqrt_in_fp_exe
     ? fp_exe_ctrl_r.rd
-    : exe_r.instruction.rd;
+    : exe_load_rd;
 
 
   // EXE,FP_EXE -> MEM
   always_comb begin
     // common case
+    // (in a pointer bump, rd_addr is the ADDI's and its result goes to WB, the load to FLW_WB)
     mem_ctrl_n = '{
       rd_addr: exe_r.instruction.rd,
+      frd_addr: exe_load_rd,
       write_rd: exe_r.decode.write_rd,
       write_frd: exe_r.decode.write_frd,
       is_byte_op: exe_r.decode.is_byte_op,
       is_hex_op: exe_r.decode.is_hex_op,
       is_load_unsigned: exe_r.decode.is_load_unsigned,
-      local_load: local_load_in_exe,
+      local_load: local_load_in_exe & ~exe_bump,
       byte_sel: lsu_byte_sel_lo,
       icache_miss: exe_r.icache_miss
     };
@@ -1918,6 +1948,12 @@ module vanilla_core
       mem_data_en = 1'b1;
       mem_ctrl_n = '0;
       mem_data_n = '0;
+      // the ADDI of a pointer bump whose load or store is remote still has its result for WB
+      if (exe_bump) begin
+        mem_ctrl_n.rd_addr = exe_r.instruction.rd;
+        mem_ctrl_n.write_rd = 1'b1;
+        mem_data_n.exe_result = alu_or_csr_result;
+      end
     end
     else if (fp_exe_ctrl_r.fp_decode.is_fpu_int_op) begin
       fcsr_fflags_v_li[0] = 1'b1;
@@ -1925,6 +1961,7 @@ module vanilla_core
       mem_data_en = 1'b1;
       mem_ctrl_n = '{
         rd_addr: fp_exe_ctrl_r.rd,
+        frd_addr: '0,
         write_rd: 1'b1,
         write_frd: 1'b0,
         is_byte_op: 1'b0,
@@ -2103,7 +2140,7 @@ module vanilla_core
       flw_wb_ctrl_n = '{
         valid: mem_ctrl_r.write_frd & ~stall_all,
         clear_sb: 1'b0,
-        rd_addr: mem_ctrl_r.rd_addr
+        rd_addr: mem_frd
       };
       flw_wb_data_n = '{
         rf_data: local_load_data_r
@@ -2236,7 +2273,7 @@ module vanilla_core
                  | id_r.decode.is_branch_op | id_r.decode.is_jal_op | id_r.decode.is_jalr_op
                  | id_r.decode.is_csr_op | id_r.decode.is_mret_op))
           else $error("Dual issue: %8x cannot be issued with the next instruction.", id_r.instruction);
-        assert(id_r.fp_decode.is_fpu_float_op & id_fp.decode.is_fp_op & ~id_fp.decode.read_rs1)
+        assert(id_bump | (id_r.fp_decode.is_fpu_float_op & id_fp.decode.is_fp_op & ~id_fp.decode.read_rs1))
           else $error("Dual issue: %8x cannot be issued with the previous instruction.", id_fp.instruction);
         assert(~mie_r.trace) else $error("Dual issue while the trace interrupt is enabled.");
       end
@@ -2246,9 +2283,16 @@ module vanilla_core
   // synopsys translate_on
 
 `ifndef BSG_HIDE_FROM_SYNTHESIS
-  // dual issue levels 2 and 3
+  // dual issue levels 2 to 4
   always_ff @ (negedge clk_i) begin
     if (~reset_i) begin
+      // A pointer bump: an FLW or FSW, and an ADDI on the same base register. The two leave ID
+      // together.
+      if (id_bump) begin
+        assert(((id_r.decode.is_load_op & id_r.decode.write_frd) | (id_r.decode.is_store_op & id_r.decode.read_frs2))
+               & (id_fp.instruction ==? `RV32_ADDI) & (id_fp.instruction.rs1 == id_rs1) & ~id_first_done_r)
+          else $error("Dual issue: %8x cannot bump the pointer of %8x.", id_fp.instruction, id_r.instruction);
+      end
       // An FSW in front of an FP instruction: the FP instruction is not an FMA, whose third
       // operand would need the read port that the FSW uses.
       if (id_r.dual & id_r.decode.read_frs2) begin
@@ -2257,7 +2301,7 @@ module vanilla_core
       end
       // An FLW in front of an FP instruction: the FP instruction neither reads nor writes what
       // it loads.
-      if (id_r.dual & id_r.decode.write_frd) begin
+      if (id_r.dual & id_r.decode.write_frd & ~id_bump) begin
         assert((dual_issue_p >= 2) & id_r.decode.is_load_op
                & ~(id_fp.decode.read_frs1 & (id_frs1 == id_rd))
                & ~(id_fp.decode.read_frs2 & (id_frs2 == id_rd))

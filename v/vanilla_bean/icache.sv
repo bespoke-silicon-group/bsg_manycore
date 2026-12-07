@@ -184,6 +184,7 @@ module icache
         dual_issue_pair #(
           .flw_p(dual_issue_p >= 2)
           ,.fsw_p(dual_issue_p >= 3)
+          ,.bump_p(dual_issue_p >= 4)
         ) pair0 (
           .instr_i(instr)
           ,.next_instr_i({w_line[i+1].instr31to2, 2'b11})

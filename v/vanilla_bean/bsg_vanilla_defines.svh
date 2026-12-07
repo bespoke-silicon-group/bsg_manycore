@@ -22,7 +22,8 @@
 
 // Dual issue (see dual_issue_pair.sv) is off, unless the build defines this:
 // 1 = an FP instruction with the integer instruction before it; 2 = also with an FLW before it;
-// 3 = also with an FSW before it.
+// 3 = also with an FSW before it; 4 = also an ADDI that bumps the base register of an FLW or FSW
+// before it.
 `ifndef BSG_VANILLA_DUAL_ISSUE
 `define BSG_VANILLA_DUAL_ISSUE 0
 `endif

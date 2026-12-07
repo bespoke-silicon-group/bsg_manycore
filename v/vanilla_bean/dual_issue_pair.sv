@@ -4,7 +4,8 @@
  *    Dual issue: can an instruction and the one after it be issued in the same cycle?
  *
  *    The first one goes down the integer pipeline (EXE, MEM, WB) and the second one down the
- *    FP pipeline (FP_EXE, FPU1, FPU2), so they must not need anything from each other.
+ *    FP pipeline (FP_EXE, FPU1, FPU2), so they must not need anything from each other. (A
+ *    pointer bump, below, is the exception: both go down the integer pipeline as one.)
  */
 
 `include "bsg_vanilla_defines.svh"
@@ -12,7 +13,8 @@
 module dual_issue_pair
   import bsg_vanilla_pkg::*;
   #(parameter flw_p = 0   // FLW can be the first of the two (see below)
-    , parameter fsw_p = 0) // and FSW (see below)
+    , parameter fsw_p = 0  // and FSW (see below)
+    , parameter bump_p = 0) // and an ADDI the second, behind an FLW or FSW (see below)
   (
     input instruction_s instr_i
     , input instruction_s next_instr_i
@@ -82,6 +84,14 @@ module dual_issue_pair
   // that register, so the two need no rule on their registers.
   wire fsw_side = (instr_i ==? `RV32_FSW_S) & ~fp_reads_rs3;
 
-  assign dual_o = fp_side & (int_side | ((flw_p != 0) & flw_side) | ((fsw_p != 0) & fsw_side));
+  // With bump_p, an FLW or FSW can also go with an ADDI on the same base register behind it: a
+  // pointer bump. The two go down the integer side as one: the LSU adds the offset of the load
+  // or store to that register, and the ALU adds the ADDI's immediate to it.
+  wire bump = ((instr_i ==? `RV32_FLW_S) | (instr_i ==? `RV32_FSW_S))
+    & (next_instr_i ==? `RV32_ADDI)
+    & (next_instr_i.rs1 == instr_i.rs1);
+
+  assign dual_o = (fp_side & (int_side | ((flw_p != 0) & flw_side) | ((fsw_p != 0) & fsw_side)))
+    | ((bump_p != 0) & bump);
 
 endmodule
