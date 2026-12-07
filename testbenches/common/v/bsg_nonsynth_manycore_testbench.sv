@@ -710,6 +710,7 @@ module bsg_nonsynth_manycore_testbench
       ,.data_width_p(data_width_p)
       ,.x_cord_width_p(x_cord_width_p)
       ,.y_cord_width_p(y_cord_width_p)
+      ,.proc_link_p(1)
     ) io_p_tieoff (
       .clk_i(clk_i)
       ,.reset_i(reset_r)
@@ -724,6 +725,7 @@ module bsg_nonsynth_manycore_testbench
     ,.data_width_p(data_width_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
+    ,.proc_link_p(1)
   ) io_w_tieoff (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
@@ -737,6 +739,7 @@ module bsg_nonsynth_manycore_testbench
     ,.data_width_p(data_width_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
+    ,.proc_link_p(1)
   ) io_e_tieoff (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
@@ -747,11 +750,12 @@ module bsg_nonsynth_manycore_testbench
 
   // SOUTH VER LINK TIE OFFS
   for (genvar i = 0; i < num_pods_x_p*num_tiles_x_p; i++) begin
-    bsg_manycore_mesh_link_sif_tieoff #(
+    bsg_manycore_link_sif_tieoff #(
       .addr_width_p(addr_width_p)
       ,.data_width_p(data_width_p)
       ,.x_cord_width_p(x_cord_width_p)
       ,.y_cord_width_p(y_cord_width_p)
+      ,.proc_link_p(0)
     ) ver_s_tieoff (
       .clk_i(clk_i)
       ,.reset_i(reset_r)
@@ -765,11 +769,12 @@ module bsg_nonsynth_manycore_testbench
   for (genvar i = W; i <= E; i++) begin
     for (genvar j = 0; j < num_pods_y_p; j++) begin
       for (genvar k = 0; k < num_tiles_y_p; k++) begin
-        bsg_manycore_mesh_link_sif_tieoff #(
+        bsg_manycore_link_sif_tieoff #(
           .addr_width_p(addr_width_p)
           ,.data_width_p(data_width_p)
           ,.x_cord_width_p(x_cord_width_p)
           ,.y_cord_width_p(y_cord_width_p)
+          ,.proc_link_p(0)
         ) hor_tieoff (
           .clk_i(clk_i)
           ,.reset_i(reset_r)
