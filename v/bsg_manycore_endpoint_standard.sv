@@ -145,6 +145,7 @@ module bsg_manycore_endpoint_standard
     .clk_i(clk_i)
     ,.reset_i(reset_i)
     ,.global_x_i(global_x_i)
+    ,.global_y_i(global_y_i)
 
     ,.link_sif_i(link_sif_i)
     ,.link_sif_o(link_sif_o)

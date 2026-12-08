@@ -24,8 +24,10 @@ module bsg_manycore_endpoint
     input clk_i
     , input reset_i
 
-    // this endpoint's x coordinate: the x_cord of every request it receives
+    // this endpoint's coordinates: x is the x_cord of every request it receives,
+    // which the link leaves out; y is checked against the requests (simulation only)
     , input [x_cord_width_p-1:0] global_x_i
+    , input [y_cord_width_p-1:0] global_y_i
 
     // mesh network
     , input  [bsg_manycore_link_sif_width_lp-1:0] link_sif_i
@@ -145,11 +147,29 @@ module bsg_manycore_endpoint
         x_cord_width_p, y_cord_width_p);
   end
 
+  // A request reaches this endpoint only in its row. An outgoing request leaves
+  // out src_y_cord, and the router puts its own y, which is this endpoint's,
+  // in its place, so a different src_y_cord would be lost.
+  `declare_bsg_manycore_packet_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_packet_s packet_in_check, packet_out_check;
+  assign packet_in_check = packet_li;
+  assign packet_out_check = packet_i;
+
   always_ff @ (negedge clk_i) begin
 
     if (~reset_i & ~returned_fifo_ready)
       assert(return_packet_yumi_i) else
         $error("[BSG_ERROR] return fifo has to be dequeued, when it's full.");
+
+    if (~reset_i & link_sif_in.fwd.v)
+      assert(packet_in_check.y_cord == global_y_i) else
+        $error("[BSG_ERROR] %m: a request for y=%0d arrived at an endpoint at y=%0d.",
+          packet_in_check.y_cord, global_y_i);
+
+    if (~reset_i & packet_v_i)
+      assert(packet_out_check.src_y_cord == global_y_i) else
+        $error("[BSG_ERROR] %m: an outgoing request has src_y_cord=%0d, which the link replaces with the endpoint's y=%0d.",
+          packet_out_check.src_y_cord, global_y_i);
 
   end
 

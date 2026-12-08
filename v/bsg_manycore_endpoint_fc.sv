@@ -42,8 +42,9 @@ module bsg_manycore_endpoint_fc
     input clk_i
     , input reset_i
 
-    // this endpoint's x coordinate (bsg_manycore_endpoint)
+    // this endpoint's coordinates (bsg_manycore_endpoint)
     , input [x_cord_width_p-1:0] global_x_i
+    , input [y_cord_width_p-1:0] global_y_i
 
     // connect to mesh network
     , input  [bsg_manycore_link_sif_width_lp-1:0] link_sif_i
@@ -93,6 +94,7 @@ module bsg_manycore_endpoint_fc
     .clk_i(clk_i)
     ,.reset_i(reset_i)
     ,.global_x_i(global_x_i)
+    ,.global_y_i(global_y_i)
 
     ,.link_sif_i(link_sif_i)
     ,.link_sif_o(link_sif_o)
