@@ -46,7 +46,9 @@ Everything is written to `build/`.
 With **`REF=<git revision>`** the RTL of that revision is built under the same testbench,
 and it must print exactly what this tree prints: every traced instruction, register write
 and request, with its cycle number. That is the check for a change that should not alter
-behaviour, such as a refactoring or a feature that is off by default.
+behaviour, such as a refactoring or a feature that is off by default. The revision can be
+older than the reduced links and the single compute tile: `tile_tb.sv` then builds that
+revision's `bsg_manycore_tile_compute_mesh` with whole-packet links.
 
 With `SIM=vcs` the build is four-state and includes `xcheck.sv`, which stops the run if the
 core acts on an X after reset. Two simulators can be compared in the same way as two

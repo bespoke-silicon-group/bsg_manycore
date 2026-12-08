@@ -76,6 +76,7 @@ module tile_tb
   } tb_link_s;
   tb_link_s [S:W] link_li, link_lo;
 
+`ifdef bsg_manycore_row_link_fwd_pack
   bsg_manycore_link_sif_s [S:W] tile_link_li, tile_link_lo;
   for (genvar d = W; d <= S; d++) begin: l
     assign tile_link_li[d].fwd.v = link_li[d].fwd.v;
@@ -134,6 +135,43 @@ module tile_tb
     ,.global_x_o()
     ,.global_y_o()
   );
+`else
+  // The RTL of a revision before the reduced links and the single compute tile (REF=<rev>
+  // in the Makefile): its links carry whole packets, and its 2D mesh tile is
+  // bsg_manycore_tile_compute_mesh.
+  bsg_manycore_tile_compute_mesh #(
+    .dmem_size_p(dmem_size_p)
+    ,.vcache_size_p(vcache_sets_p*vcache_ways_p*vcache_block_size_in_words_p)
+    ,.icache_entries_p(icache_entries_p)
+    ,.icache_tag_width_p(icache_tag_width_p)
+    ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+    ,.x_cord_width_p(x_cord_width_p)
+    ,.y_cord_width_p(y_cord_width_p)
+    ,.pod_x_cord_width_p(pod_x_cord_width_lp)
+    ,.pod_y_cord_width_p(pod_y_cord_width_lp)
+    ,.num_tiles_x_p(num_tiles_x_p)
+    ,.num_tiles_y_p(num_tiles_y_p)
+    ,.data_width_p(data_width_p)
+    ,.addr_width_p(addr_width_p)
+    ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
+    ,.vcache_sets_p(vcache_sets_p)
+    ,.ipoly_hashing_p(ipoly_hashing_p)
+  ) dut (
+    .clk_i(clk)
+    ,.reset_i(reset)
+    ,.reset_o()
+    ,.link_i(link_li)
+    ,.link_o(link_lo)
+    ,.barrier_link_i('0)
+    ,.barrier_link_o()
+    ,.barrier_ruche_link_i('0)
+    ,.barrier_ruche_link_o()
+    ,.global_x_i(my_gx)
+    ,.global_y_i(my_gy)
+    ,.global_x_o()
+    ,.global_y_o()
+  );
+`endif
 
   // EVA -> NPA for preloading the memory model with the same map the core uses
   logic [31:0] xl_eva;
