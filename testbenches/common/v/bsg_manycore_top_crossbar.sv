@@ -14,7 +14,9 @@
  *
  *    with x = column in every row. The other rows are tied off. The cores
  *    are pod (0,1): pod_x = 0, pod_y = 1, as the cores need a pod above and
- *    below for the vcaches (bsg_manycore_eva_to_npa).
+ *    below for the vcaches (bsg_manycore_eva_to_npa). The host must be at an
+ *    x below num_tiles_x_p (not at pod_x = 1, as in the mesh machines): the
+ *    crossbar maps a coordinate outside its box to another port.
  *
  *    The cores have no barrier network: barrier_data_i is 0, so a hardware
  *    barrier never completes.
@@ -97,9 +99,12 @@ module bsg_manycore_top_crossbar
 
 
   // Crossbar Network
-  // The vanilla core uses credits on both of its links, with three-element
-  // FIFOs because a credit returns one cycle late (bsg_manycore_tile_compute).
-  localparam core_fifo_els_lp = 3;
+  // A port uses credits, with a three-element FIFO because a credit returns one
+  // cycle late, where the mesh does: on both links of a vanilla core
+  // (bsg_manycore_tile_compute), and on the responses of the host, whose
+  // endpoint counts responses with credits (the I/O router in
+  // bsg_nonsynth_manycore_testbench).
+  localparam credit_fifo_els_lp = 3;
 
   typedef int fifo_els_arr_t[num_in_lp-1:0];
 
@@ -107,21 +112,25 @@ module bsg_manycore_top_crossbar
     return (y >= tile_row_lp) && (y < tile_row_lp+num_tiles_y_p);
   endfunction
 
-  function automatic logic [num_in_lp-1:0] get_use_credits();
+  function automatic bit uses_credits(int y, bit rev);
+    return is_core(y) || (rev && (y == io_row_lp));
+  endfunction
+
+  function automatic logic [num_in_lp-1:0] get_use_credits(bit rev);
     logic [num_in_lp-1:0] retval;
     for (int i = 0; i < num_in_y_lp; i++) begin
       for (int j = 0; j < num_in_x_lp; j++) begin
-        retval[(i*num_in_x_lp)+j] = is_core(i);
+        retval[(i*num_in_x_lp)+j] = uses_credits(i, rev);
       end
     end
     return retval;
   endfunction
 
-  function automatic fifo_els_arr_t get_fifo_els(int els);
+  function automatic fifo_els_arr_t get_fifo_els(int els, bit rev);
     fifo_els_arr_t retval;
     for (int i = 0; i < num_in_y_lp; i++) begin
       for (int j = 0; j < num_in_x_lp; j++) begin
-        retval[(i*num_in_x_lp)+j] = is_core(i) ? core_fifo_els_lp : els;
+        retval[(i*num_in_x_lp)+j] = uses_credits(i, rev) ? credit_fifo_els_lp : els;
       end
     end
     return retval;
@@ -140,10 +149,10 @@ module bsg_manycore_top_crossbar
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
 
-    ,.fwd_use_credits_p(get_use_credits())
-    ,.fwd_fifo_els_p(get_fifo_els(fwd_fifo_els_p))
-    ,.rev_use_credits_p(get_use_credits())
-    ,.rev_fifo_els_p(get_fifo_els(rev_fifo_els_p))
+    ,.fwd_use_credits_p(get_use_credits(1'b0))
+    ,.fwd_fifo_els_p(get_fifo_els(fwd_fifo_els_p, 1'b0))
+    ,.rev_use_credits_p(get_use_credits(1'b1))
+    ,.rev_fifo_els_p(get_fifo_els(rev_fifo_els_p, 1'b1))
   ) network (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
@@ -189,8 +198,8 @@ module bsg_manycore_top_crossbar
           ,.num_tiles_y_p(num_tiles_y_p)
           ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
           ,.vcache_sets_p(vcache_sets_p)
-          ,.fwd_fifo_els_p(core_fifo_els_lp)
-          ,.rev_fifo_els_p(core_fifo_els_lp)
+          ,.fwd_fifo_els_p(credit_fifo_els_lp)
+          ,.rev_fifo_els_p(credit_fifo_els_lp)
           ,.barrier_dirs_p(barrier_dirs_lp)
           ,.ipoly_hashing_p(ipoly_hashing_p)
         ) proc (
@@ -243,6 +252,9 @@ module bsg_manycore_top_crossbar
       else $error("[BSG_ERROR] y_cord_width_p must be pod_y_cord_width_p + clog2(num_tiles_y_p).");
     assert (pod_y_cord_width_p >= 2)
       else $error("[BSG_ERROR] pod_y_cord_width_p must be at least 2, for the south vcaches at pod_y = 2.");
+    assert (x_cord_width_p == y_cord_width_p)
+      else $error("[BSG_ERROR] Manycore links need x_cord_width_p == y_cord_width_p (%0d != %0d).",
+        x_cord_width_p, y_cord_width_p);
   end
   // synopsys translate_on
 
