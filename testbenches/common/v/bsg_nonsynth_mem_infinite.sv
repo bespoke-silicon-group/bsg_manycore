@@ -53,6 +53,7 @@ module bsg_nonsynth_mem_infinite
   ) ep0 (
     .clk_i(clk_i)
     ,.reset_i(reset_i)
+    ,.global_x_i(my_x_i)
 
     ,.link_sif_i(link_sif_i)
     ,.link_sif_o(link_sif_o)

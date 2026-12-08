@@ -43,6 +43,9 @@ module bsg_manycore_link_to_cache
     input clk_i
     , input reset_i
 
+    // the cache's x coordinate (bsg_manycore_endpoint)
+    , input [x_cord_width_p-1:0] global_x_i
+
     // manycore-side
     , input [link_sif_width_lp-1:0] link_sif_i
     , output logic [link_sif_width_lp-1:0] link_sif_o
@@ -83,6 +86,7 @@ module bsg_manycore_link_to_cache
   ) bme (
     .clk_i(clk_i)
     ,.reset_i(reset_i)
+    ,.global_x_i(global_x_i)
 
     ,.link_sif_i(link_sif_i)
     ,.link_sif_o(link_sif_o)

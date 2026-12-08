@@ -91,9 +91,10 @@
   //  - a column link (N, S, ruche Y, and from a router to its endpoint) is in the
   //    request's destination column, so it leaves out x_cord.
   //  bsg_manycore_mesh_node restores the coordinate of every request it receives
-  //  and leaves it out of every request it sends. An endpoint does not read the
-  //  x_cord of a request it receives. Responses keep every field. Row and column
-  //  links have the same width, which needs x_cord_width == y_cord_width.
+  //  and leaves it out of every request it sends. An endpoint must be connected
+  //  to a router's P port, and puts its own x back into every request it
+  //  receives. Responses keep every field. Row and column links have the same
+  //  width, which needs x_cord_width == y_cord_width.
   `define bsg_manycore_link_fwd_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
     (`bsg_manycore_packet_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)-y_cord_width_mp)
 

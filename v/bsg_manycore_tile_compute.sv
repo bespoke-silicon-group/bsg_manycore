@@ -258,7 +258,7 @@ module bsg_manycore_tile_compute
 
   // connect horizontal links that end at the router: [0] to W/E, [1] to RW/RE
   for (genvar d = W; d <= E; d++) begin: hl
-    for (genvar c = 0; c <= `BSG_MIN(ruche_factor_X_p, 1); c++) begin: c
+    for (genvar c = 0; c <= `BSG_MIN(ruche_factor_X_p, 1); c++) begin: hc
       // router port, without P
       localparam port_lp = ((c == 0) ? d : ((d == W) ? RW : RE)) - 1;
       assign links_sif_li[port_lp] = hor_link_i[d][c];

@@ -24,6 +24,9 @@ module bsg_manycore_endpoint
     input clk_i
     , input reset_i
 
+    // this endpoint's x coordinate: the x_cord of every request it receives
+    , input [x_cord_width_p-1:0] global_x_i
+
     // mesh network
     , input  [bsg_manycore_link_sif_width_lp-1:0] link_sif_i
     , output [bsg_manycore_link_sif_width_lp-1:0] link_sif_o
@@ -58,13 +61,13 @@ module bsg_manycore_endpoint
   assign link_sif_in = link_sif_i;
   assign link_sif_o = link_sif_out;
 
-  // The link from the router is a column link, so an incoming request has no
-  // x_cord: the endpoint is its destination and does not read it. The link to
-  // the router is a row link, so an outgoing request leaves out src_y_cord, and
-  // the router puts its own y back (bsg_manycore_defines.svh).
-  wire [x_cord_width_p-1:0] no_x_cord = '0;
+  // The endpoint must be connected to a router's P port (bsg_manycore_defines.svh).
+  // The link from the router is a column link: an incoming request has no
+  // x_cord, and the endpoint puts its own x back, as the request is in its
+  // column. The link to the router is a row link: an outgoing request leaves
+  // out src_y_cord, and the router puts its own y back.
   wire [packet_width_lp-1:0] packet_li =
-    `bsg_manycore_col_link_fwd_unpack(link_sif_in.fwd.data, no_x_cord, x_cord_width_p, y_cord_width_p);
+    `bsg_manycore_col_link_fwd_unpack(link_sif_in.fwd.data, global_x_i, x_cord_width_p, y_cord_width_p);
 
    // ----------------------------------------------------------------------------------------
    // Handle incoming request packets
@@ -135,6 +138,12 @@ module bsg_manycore_endpoint
 
 
   // synopsys translate_off
+
+  initial begin
+    assert (x_cord_width_p == y_cord_width_p)
+      else $error("[BSG_ERROR] Manycore links need x_cord_width_p == y_cord_width_p (%0d != %0d).",
+        x_cord_width_p, y_cord_width_p);
+  end
 
   always_ff @ (negedge clk_i) begin
 
