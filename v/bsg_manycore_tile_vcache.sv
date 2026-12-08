@@ -180,6 +180,8 @@ module bsg_manycore_tile_vcache
   ) link_to_cache (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
+    ,.global_x_i(global_x_r)
+    ,.global_y_i(global_y_r)
 
     ,.link_sif_i(proc_link_sif_lo)
     ,.link_sif_o(proc_link_sif_li)

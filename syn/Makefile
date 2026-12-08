@@ -12,12 +12,11 @@ clean:
 	@rm -rf *.log *.mr *.svf  *.pvl	 *.syn *.pvk *.tcl results/
 
 # Supported sv2v targets
-#DESIGN_NAME ?= bsg_manycore_tile_compute_mesh
-DESIGN_NAME ?= bsg_manycore_tile_compute_ruche
+DESIGN_NAME ?= bsg_manycore_tile_compute
 #DESIGN_NAME ?= bsg_manycore_tile_vcache
-# Warning: bsg_manycore_pod_ruche takes upwards of 6 hours on a beefy machine
+# Warning: bsg_manycore_pod takes upwards of 6 hours on a beefy machine
 #   to run through sv2v. Hierarchical sv2v (not currently supported) is recommended
-#DESIGN_NAME ?= bsg_manycore_pod_ruche
+#DESIGN_NAME ?= bsg_manycore_pod
 
 # Tile parameters
 ifneq ($(DESIGN_NAME),bsg_manycore_tile_vcache)
@@ -36,8 +35,7 @@ VPARAMS += y_cord_width_p=7
 VPARAMS += addr_width_p=28
 VPARAMS += data_width_p=32
 
-ifneq ($(DESIGN_NAME),bsg_manycore_tile_compute_ruche)
-ifneq ($(DESIGN_NAME),bsg_manycore_tile_compute_mesh)
+ifneq ($(DESIGN_NAME),bsg_manycore_tile_compute)
 VPARAMS += vcache_addr_width_p=29
 VPARAMS += vcache_data_width_p=32
 VPARAMS += vcache_ways_p=4
@@ -51,11 +49,15 @@ VPARAMS += wh_flit_width_p=32
 VPARAMS += wh_cord_width_p=7
 VPARAMS += wh_len_width_p=4
 endif
+
+# 0 for a 2D mesh
+ifneq ($(DESIGN_NAME),bsg_manycore_tile_vcache)
+VPARAMS += ruche_factor_X_p=3
+VPARAMS += barrier_ruche_factor_X_p=3
 endif
 
-ifeq ($(DESIGN_NAME),bsg_manycore_pod_ruche)
+ifeq ($(DESIGN_NAME),bsg_manycore_pod)
 VPARAMS += vcache_size_p=2048
-VPARAMS += ruche_factor_X_p=3
 
 VPARAMS += num_subarray_x_p=1
 VPARAMS += num_subarray_y_p=1
@@ -72,7 +74,6 @@ results/flist.vcs:
 	@echo -en "$(subst  ,,$(addsuffix \n, $(addprefix +incdir+,$(VINCLUDES))))" >> $@
 	@echo -en "$(subst  ,,$(addsuffix \n, $(VHEADERS)))                       " >> $@
 	@echo -en "$(subst  ,,$(addsuffix \n, $(VSOURCES)))                       " >> $@
-	@echo "$(BSG_MANYCORE_DIR)/v/bsg_manycore_tile_compute_mesh.sv"       >> $@
 	@# Adding hardened sram wrappers
 	@echo "+incdir+$(BASEJUMP_STL_DIR)/hard/pickle/bsg_mem"              >> $@
 	@# Remove old memories

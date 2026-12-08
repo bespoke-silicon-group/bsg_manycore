@@ -32,6 +32,10 @@ module bsg_manycore_vcache_non_blocking
     input clk_i
     , input reset_i
 
+    // the cache's coordinates (bsg_manycore_endpoint)
+    , input [x_cord_width_p-1:0] global_x_i
+    , input [y_cord_width_p-1:0] global_y_i
+
     // manycore link
     , input  [link_sif_width_lp-1:0] link_sif_i
     , output [link_sif_width_lp-1:0] link_sif_o
@@ -103,6 +107,8 @@ module bsg_manycore_vcache_non_blocking
   ) link_to_cache (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
+    ,.global_x_i(global_x_i)
+    ,.global_y_i(global_y_i)
    
     ,.link_sif_i(link_sif_i)
     ,.link_sif_o(link_sif_o) 

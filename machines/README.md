@@ -9,6 +9,8 @@ Machine.machine.include parameters
 
 - BSG_MACHINE_X_CORD_WIDTH              =   the global ({pod_x, subcord_x}) x coordinate width.
 - BSG_MACHINE_Y_CORD_WIDTH              =   the global ({pod_y, subcord_y}) y coordinate width.
+  It must equal BSG_MACHINE_X_CORD_WIDTH: a link leaves out the x or the y coordinate of a
+  request, and all links have the same width (v/bsg_manycore_defines.svh).
 
 - BSG_MACHINE_RUCHE_FACTOR_X            =   the [ruche](https://michaeltaylor.org/papers/Jung_NOCS_2020_Ruche_Networks.pdf) factor of the network.
 - BSG_MACHINE_BARRIER_RUCHE_FACTOR_X    =   the ruche factor of barrier network.
