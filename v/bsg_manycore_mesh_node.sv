@@ -1,15 +1,20 @@
 /**
  *  bsg_manycore_mesh_node.sv
  *
- *  The fwd and rev routers of a node. A request on a link leaves out one
- *  coordinate (bsg_manycore_defines.svh): the router puts this node's y back into
- *  every request from a row link (W, E, ruche X, and the proc link from the
- *  endpoint) and this node's x into every request from a column link (N, S,
- *  ruche Y), and leaves them out of the requests it sends. The proc link to the
- *  endpoint is a column link. Inside, the routers carry whole packets.
+ *  The fwd and rev routers of a node. Links leave out coordinates that the node
+ *  receiving them knows (bsg_manycore_defines.svh):
+ *  - this node's y goes back into every request from a row link (W, E, ruche X,
+ *    and the proc link from the endpoint), and into every response from a W, E or
+ *    ruche X link;
+ *  - this node's x goes back into every request from a column link (N, S, ruche Y);
+ *  and they are left out of what the node sends. The proc link to the endpoint is a
+ *  column link for requests. Inside, the routers carry whole packets.
  *
- *  In simulation, a request whose left-out coordinate differs from this node's
- *  is reported as an error: it would arrive with the wrong coordinate.
+ *  The W, E and ruche X links are row links (bsg_manycore_row_link_sif_s); the
+ *  others, and the proc link, are bsg_manycore_link_sif_s.
+ *
+ *  In simulation, a request or response whose left-out coordinate differs from
+ *  this node's is reported as an error: it would arrive with the wrong coordinate.
  */
 
 `include "bsg_manycore_defines.svh"
@@ -48,14 +53,25 @@ module bsg_manycore_mesh_node
       `bsg_manycore_return_packet_width(x_cord_width_p,y_cord_width_p,data_width_p)
     , bsg_manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , bsg_manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+
+    // row links: {W, E}, then {RW, RE} when dims_p > 2
+    , row_links_lp = (dims_p > 2) ? 4 : 2
+    // column links: {N, S}, then {RN, RS} when dims_p > 3
+    , col_links_lp = (dims_p > 3) ? 4 : 2
   )
   ( 
     input clk_i
     , input reset_i
 
-    // input and output links
-    , input  [dirs_lp-2:0][bsg_manycore_link_sif_width_lp-1:0] links_sif_i
-    , output [dirs_lp-2:0][bsg_manycore_link_sif_width_lp-1:0] links_sif_o
+    // row links, [0]=W, [1]=E, [2]=RW, [3]=RE
+    , input  [row_links_lp-1:0][bsg_manycore_row_link_sif_width_lp-1:0] row_links_sif_i
+    , output [row_links_lp-1:0][bsg_manycore_row_link_sif_width_lp-1:0] row_links_sif_o
+
+    // column links, [0]=N, [1]=S, [2]=RN, [3]=RS
+    , input  [col_links_lp-1:0][bsg_manycore_link_sif_width_lp-1:0] col_links_sif_i
+    , output [col_links_lp-1:0][bsg_manycore_link_sif_width_lp-1:0] col_links_sif_o
 
     // proc links
     , input  [bsg_manycore_link_sif_width_lp-1:0] proc_link_sif_i
@@ -69,10 +85,15 @@ module bsg_manycore_mesh_node
 
   // cast link_sif
   `declare_bsg_manycore_link_sif_s(addr_width_p, data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p, data_width_p,x_cord_width_p,y_cord_width_p);
 
-  bsg_manycore_link_sif_s [dirs_lp-2:0] links_sif_in, links_sif_out;
-  assign links_sif_in = links_sif_i;
-  assign links_sif_o  = links_sif_out;
+  bsg_manycore_row_link_sif_s [row_links_lp-1:0] row_links_sif_in, row_links_sif_out;
+  assign row_links_sif_in = row_links_sif_i;
+  assign row_links_sif_o  = row_links_sif_out;
+
+  bsg_manycore_link_sif_s [col_links_lp-1:0] col_links_sif_in, col_links_sif_out;
+  assign col_links_sif_in = col_links_sif_i;
+  assign col_links_sif_o  = col_links_sif_out;
 
   bsg_manycore_link_sif_s proc_link_sif_in, proc_link_sif_out;
   assign proc_link_sif_in = proc_link_sif_i;
@@ -160,27 +181,44 @@ module bsg_manycore_mesh_node
     return (k == W) || (k == E) || (k == RW) || (k == RE);
   endfunction
 
-  for (genvar k = 1; k < dirs_lp; k++) begin: dir
-    assign link_fwd_sif_li[k].v = links_sif_in[k-1].fwd.v;
-    assign link_fwd_sif_li[k].ready_and_rev = links_sif_in[k-1].fwd.ready_and_rev;
-    assign links_sif_out[k-1].fwd.v = link_fwd_sif_lo[k].v;
-    assign links_sif_out[k-1].fwd.ready_and_rev = link_fwd_sif_lo[k].ready_and_rev;
+  // row links: requests leave out src_y, responses y
+  for (genvar i = 0; i < row_links_lp; i++) begin: row
+    localparam k = (i < 2) ? (W+i) : (RW+i-2);
 
-    if (row_link(k)) begin: row
-      assign link_fwd_sif_li[k].data =
-        `bsg_manycore_row_link_fwd_unpack(links_sif_in[k-1].fwd.data, global_y_i, x_cord_width_p, y_cord_width_p);
-      assign links_sif_out[k-1].fwd.data =
-        `bsg_manycore_row_link_fwd_pack(link_fwd_sif_lo[k].data, x_cord_width_p, y_cord_width_p);
-    end
-    else begin: col
-      assign link_fwd_sif_li[k].data =
-        `bsg_manycore_col_link_fwd_unpack(links_sif_in[k-1].fwd.data, global_x_i, x_cord_width_p, y_cord_width_p);
-      assign links_sif_out[k-1].fwd.data =
-        `bsg_manycore_col_link_fwd_pack(link_fwd_sif_lo[k].data, x_cord_width_p, y_cord_width_p);
-    end
+    assign link_fwd_sif_li[k].v = row_links_sif_in[i].fwd.v;
+    assign link_fwd_sif_li[k].ready_and_rev = row_links_sif_in[i].fwd.ready_and_rev;
+    assign link_fwd_sif_li[k].data =
+      `bsg_manycore_row_link_fwd_unpack(row_links_sif_in[i].fwd.data, global_y_i, x_cord_width_p, y_cord_width_p);
+    assign row_links_sif_out[i].fwd.v = link_fwd_sif_lo[k].v;
+    assign row_links_sif_out[i].fwd.ready_and_rev = link_fwd_sif_lo[k].ready_and_rev;
+    assign row_links_sif_out[i].fwd.data =
+      `bsg_manycore_row_link_fwd_pack(link_fwd_sif_lo[k].data, x_cord_width_p, y_cord_width_p);
 
-    assign link_rev_sif_li[k] = links_sif_in[k-1].rev;
-    assign links_sif_out[k-1].rev = link_rev_sif_lo[k];
+    assign link_rev_sif_li[k].v = row_links_sif_in[i].rev.v;
+    assign link_rev_sif_li[k].ready_and_rev = row_links_sif_in[i].rev.ready_and_rev;
+    assign link_rev_sif_li[k].data =
+      `bsg_manycore_row_link_rev_unpack(row_links_sif_in[i].rev.data, global_y_i, x_cord_width_p, y_cord_width_p);
+    assign row_links_sif_out[i].rev.v = link_rev_sif_lo[k].v;
+    assign row_links_sif_out[i].rev.ready_and_rev = link_rev_sif_lo[k].ready_and_rev;
+    assign row_links_sif_out[i].rev.data =
+      `bsg_manycore_row_link_rev_pack(link_rev_sif_lo[k].data, x_cord_width_p, y_cord_width_p);
+  end
+
+  // column links: requests leave out x, responses keep every field
+  for (genvar i = 0; i < col_links_lp; i++) begin: col
+    localparam k = (i < 2) ? (N+i) : (RN+i-2);
+
+    assign link_fwd_sif_li[k].v = col_links_sif_in[i].fwd.v;
+    assign link_fwd_sif_li[k].ready_and_rev = col_links_sif_in[i].fwd.ready_and_rev;
+    assign link_fwd_sif_li[k].data =
+      `bsg_manycore_col_link_fwd_unpack(col_links_sif_in[i].fwd.data, global_x_i, x_cord_width_p, y_cord_width_p);
+    assign col_links_sif_out[i].fwd.v = link_fwd_sif_lo[k].v;
+    assign col_links_sif_out[i].fwd.ready_and_rev = link_fwd_sif_lo[k].ready_and_rev;
+    assign col_links_sif_out[i].fwd.data =
+      `bsg_manycore_col_link_fwd_pack(link_fwd_sif_lo[k].data, x_cord_width_p, y_cord_width_p);
+
+    assign link_rev_sif_li[k] = col_links_sif_in[i].rev;
+    assign col_links_sif_out[i].rev = link_rev_sif_lo[k];
   end
 
 
@@ -189,6 +227,8 @@ module bsg_manycore_mesh_node
     assert (x_cord_width_p == y_cord_width_p)
       else $error("[BSG_ERROR] Manycore links need x_cord_width_p == y_cord_width_p (%0d != %0d).",
         x_cord_width_p, y_cord_width_p);
+    assert (dims_p >= 2)
+      else $error("[BSG_ERROR] bsg_manycore_mesh_node needs dims_p >= 2, not %0d.", dims_p);
   end
 
   `declare_bsg_manycore_packet_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
@@ -208,6 +248,18 @@ module bsg_manycore_mesh_node
             else $error("[BSG_ERROR] Router (%0d,%0d) would leave out dest_x=%0d on column link %0d: src_x=%0d, src_y=%0d, dest_y=%0d.",
               global_x_i, global_y_i, fwd_packet.x_cord, k,
               fwd_packet.src_x_cord, fwd_packet.src_y_cord, fwd_packet.y_cord);
+      end
+    end
+
+    if ((k != P) && row_link(k)) begin: row_rev
+      bsg_manycore_return_packet_s rev_packet;
+      assign rev_packet = link_rev_sif_lo[k].data;
+
+      always_ff @ (negedge clk_i) begin
+        if (~reset_i & link_rev_sif_lo[k].v)
+          assert (rev_packet.y_cord == global_y_i)
+            else $error("[BSG_ERROR] Router (%0d,%0d) would leave out dest_y=%0d of a response on row link %0d: dest_x=%0d.",
+              global_x_i, global_y_i, rev_packet.y_cord, k, rev_packet.x_cord);
       end
     end
   end

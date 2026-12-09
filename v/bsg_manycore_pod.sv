@@ -66,6 +66,8 @@ module bsg_manycore_pod
 
     , localparam manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
     , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
@@ -84,8 +86,8 @@ module bsg_manycore_pod
     , input [num_tiles_x_p-1:0] reset_i
 
     // [0] neighbor, [1..R] ruche
-    , input  [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
+    , input  [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
 
     , input  [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
     , output [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
@@ -109,6 +111,7 @@ module bsg_manycore_pod
 
 
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
 
@@ -203,8 +206,8 @@ module bsg_manycore_pod
 
 
   // manycore subarray
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_li;
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_lo;
+  bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_li;
+  bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_lo;
   bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_li;
   bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_lo;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_li;

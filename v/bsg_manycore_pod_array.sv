@@ -67,6 +67,8 @@ module bsg_manycore_pod_array
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
     , manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
     , edge_links_lp = (ruche_factor_X_p > 0) ? 2 : 1
 
     // This is used to define heterogeneous arrays. Each index defines
@@ -89,8 +91,8 @@ module bsg_manycore_pod_array
     , output [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_o
 
     // horizontal links: [0] neighbor, [1] ruche
-    , input  [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
+    , input  [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
     
 
     // bsg_tag interface
@@ -101,10 +103,11 @@ module bsg_manycore_pod_array
 
 
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
+  bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
+  bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
   bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_li;
   bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_lo;
 

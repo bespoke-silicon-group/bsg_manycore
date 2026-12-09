@@ -84,17 +84,23 @@
   // declare manycore link interface
   //
   //  A link carries requests (fwd) and responses (rev). Requests are routed X then
-  //  Y, and every request on a link leaves out one coordinate that the node
+  //  Y and responses Y then X, so a link can leave out a coordinate that the node
   //  receiving it knows:
-  //  - a row link (W, E, ruche X, and from an endpoint to its router) is in the
-  //    request's source row, so it leaves out src_y_cord;
-  //  - a column link (N, S, ruche Y, and from a router to its endpoint) is in the
-  //    request's destination column, so it leaves out x_cord.
-  //  bsg_manycore_mesh_node restores the coordinate of every request it receives
-  //  and leaves it out of every request it sends. An endpoint must be connected
-  //  to a router's P port, and puts its own x back into every request it
-  //  receives. Responses keep every field. Row and column links have the same
-  //  width, which needs x_cord_width == y_cord_width.
+  //  - a request on a row link (W, E, ruche X, and from an endpoint to its router)
+  //    is in its source row, so it leaves out src_y_cord;
+  //  - a request on a column link (N, S, ruche Y, and from a router to its endpoint)
+  //    is in its destination column, so it leaves out x_cord;
+  //  - a response on a W, E or ruche X link is in its destination row, so it leaves
+  //    out y_cord. Responses on every other link keep every field.
+  //  bsg_manycore_mesh_node restores the coordinates of everything it receives and
+  //  leaves them out of everything it sends. An endpoint must be connected to a
+  //  router's P port, and puts its own x back into every request it receives.
+  //
+  //  bsg_manycore_row_link_sif_s is the W, E and ruche X link.
+  //  bsg_manycore_link_sif_s is every other link: N, S, ruche Y, and the proc link
+  //  between an endpoint and its router, whose requests use the row format in one
+  //  direction and the column format in the other. That needs x_cord_width ==
+  //  y_cord_width.
   `define bsg_manycore_link_fwd_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
     (`bsg_manycore_packet_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)-y_cord_width_mp)
 
@@ -119,6 +125,23 @@
       bsg_manycore_rev_link_sif_s rev;   \
     } bsg_manycore_link_sif_s
 
+  // the W, E and ruche X link
+  `define bsg_manycore_row_link_rev_width(x_cord_width_mp,y_cord_width_mp,data_width_mp) \
+    (`bsg_manycore_return_packet_width(x_cord_width_mp,y_cord_width_mp,data_width_mp)-y_cord_width_mp)
+
+  `define bsg_manycore_row_link_sif_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
+    ( `bsg_ready_and_link_sif_width(`bsg_manycore_link_fwd_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp)) \
+    + `bsg_ready_and_link_sif_width(`bsg_manycore_row_link_rev_width(x_cord_width_mp,y_cord_width_mp,data_width_mp)))
+
+  `define declare_bsg_manycore_row_link_sif_s(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp) \
+    `declare_bsg_ready_and_link_sif_s(`bsg_manycore_link_fwd_width(addr_width_mp,data_width_mp,x_cord_width_mp,y_cord_width_mp),bsg_manycore_row_fwd_link_sif_s); \
+    `declare_bsg_ready_and_link_sif_s(`bsg_manycore_row_link_rev_width(x_cord_width_mp,y_cord_width_mp,data_width_mp),bsg_manycore_row_rev_link_sif_s); \
+                                           \
+    typedef struct packed {                \
+      bsg_manycore_row_fwd_link_sif_s fwd; \
+      bsg_manycore_row_rev_link_sif_s rev; \
+    } bsg_manycore_row_link_sif_s
+
   //  Convert between a request packet, {..., src_y_cord, src_x_cord, y_cord, x_cord},
   //  and the fwd data of a link. pkt and data must be signals (they go into $bits).
   //  A row link leaves out src_y_cord, a column link x_cord; unpacking puts my_cord
@@ -134,6 +157,15 @@
 
   `define bsg_manycore_col_link_fwd_unpack(data,my_cord,x_cord_width_mp,y_cord_width_mp) \
     {data, my_cord}
+
+  //  Convert between a response packet, {..., y_cord, x_cord}, and the rev data of a
+  //  row link, which leaves out y_cord; unpacking puts my_y (the receiving node's y)
+  //  in its place.
+  `define bsg_manycore_row_link_rev_pack(pkt,x_cord_width_mp,y_cord_width_mp) \
+    {pkt[$bits(pkt)-1:x_cord_width_mp+y_cord_width_mp], pkt[x_cord_width_mp-1:0]}
+
+  `define bsg_manycore_row_link_rev_unpack(data,my_y,x_cord_width_mp,y_cord_width_mp) \
+    {data[$bits(data)-1:x_cord_width_mp], my_y, data[x_cord_width_mp-1:0]}
 
 `endif
 

@@ -120,8 +120,10 @@ module bsg_manycore_tile_vcache
 
   // mesh router
   // vcache connects to P
-  bsg_manycore_link_sif_s [S:W] link_sif_li;
-  bsg_manycore_link_sif_s [S:W] link_sif_lo;
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_row_link_sif_s [E:W] row_link_sif_li;
+  bsg_manycore_link_sif_s [S:N] link_sif_li;
+  bsg_manycore_link_sif_s [S:N] link_sif_lo;
   bsg_manycore_link_sif_s proc_link_sif_li;
   bsg_manycore_link_sif_s proc_link_sif_lo;
   
@@ -137,8 +139,10 @@ module bsg_manycore_tile_vcache
     .clk_i(clk_i)
     ,.reset_i(reset_r)
 
-    ,.links_sif_i(link_sif_li)
-    ,.links_sif_o(link_sif_lo)
+    ,.row_links_sif_i(row_link_sif_li)
+    ,.row_links_sif_o()
+    ,.col_links_sif_i(link_sif_li)
+    ,.col_links_sif_o(link_sif_lo)
 
     ,.proc_link_sif_i(proc_link_sif_li)
     ,.proc_link_sif_o(proc_link_sif_lo)
@@ -152,8 +156,7 @@ module bsg_manycore_tile_vcache
   assign ver_link_sif_o[N] = link_sif_lo[N];
   assign link_sif_li[N] = ver_link_sif_i[N];
 
-  assign link_sif_li[E] = '0;
-  assign link_sif_li[W] = '0;
+  assign row_link_sif_li = '0;
 
   // link_to_cache
   bsg_cache_pkt_s cache_pkt;

@@ -8,6 +8,8 @@
  *    [1]     the ruche link that ends at this tile (router RW/RE)
  *    [2..R]  ruche links that pass through this tile
  *  With ruche_factor_X_p == 0 the array is [0:0] and the tile is a 2D mesh tile.
+ *  The horizontal links are row links (bsg_manycore_row_link_sif_s), the vertical
+ *  links bsg_manycore_link_sif_s.
  *  The horizontal barrier links follow the same layout with barrier_ruche_factor_X_p.
  */
 
@@ -58,6 +60,8 @@ module bsg_manycore_tile_compute
 
     , localparam manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
   )
   (
     input clk_i
@@ -69,8 +73,8 @@ module bsg_manycore_tile_compute
     , output [S:N][manycore_link_sif_width_lp-1:0] ver_link_o
 
     // horizontal links: [0] neighbor, [1..R] ruche
-    , input  [E:W][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_i
-    , output [E:W][ruche_factor_X_p:0][manycore_link_sif_width_lp-1:0] hor_link_o
+    , input  [E:W][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_i
+    , output [E:W][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_o
 
     // vertical barrier links
     , input  [S:N] ver_barrier_link_i
@@ -155,9 +159,11 @@ module bsg_manycore_tile_compute
 
   // Instantiate router and the socket.
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   bsg_manycore_link_sif_s proc_link_sif_li, proc_link_sif_lo;
-  // router ports, without P: {re,rw,s,n,e,w}
-  bsg_manycore_link_sif_s [dirs_lp-1:0] links_sif_li, links_sif_lo;
+  // router row links {re,rw,e,w} (just {e,w} for a 2D mesh) and column links {s,n}
+  bsg_manycore_row_link_sif_s [dirs_lp-3:0] row_links_sif_li, row_links_sif_lo;
+  bsg_manycore_link_sif_s [S:N] col_links_sif_li, col_links_sif_lo;
 
   bsg_manycore_mesh_node #(
     .stub_p(stub_p)
@@ -176,8 +182,10 @@ module bsg_manycore_tile_compute
   ) rtr (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
-    ,.links_sif_i(links_sif_li)
-    ,.links_sif_o(links_sif_lo)
+    ,.row_links_sif_i(row_links_sif_li)
+    ,.row_links_sif_o(row_links_sif_lo)
+    ,.col_links_sif_i(col_links_sif_li)
+    ,.col_links_sif_o(col_links_sif_lo)
     ,.proc_link_sif_i(proc_link_sif_li)
     ,.proc_link_sif_o(proc_link_sif_lo)
     ,.global_x_i({pod_x_r, my_x_r})
@@ -250,19 +258,17 @@ module bsg_manycore_tile_compute
 
 
   // connect vertical links
-  assign links_sif_li[N-1] = ver_link_i[N];
-  assign links_sif_li[S-1] = ver_link_i[S];
-  assign ver_link_o[N] = links_sif_lo[N-1];
-  assign ver_link_o[S] = links_sif_lo[S-1];
+  assign col_links_sif_li = ver_link_i;
+  assign ver_link_o = col_links_sif_lo;
 
 
   // connect horizontal links that end at the router: [0] to W/E, [1] to RW/RE
   for (genvar d = W; d <= E; d++) begin: hl
     for (genvar c = 0; c <= `BSG_MIN(ruche_factor_X_p, 1); c++) begin: hc
-      // router port, without P
-      localparam port_lp = ((c == 0) ? d : ((d == W) ? RW : RE)) - 1;
-      assign links_sif_li[port_lp] = hor_link_i[d][c];
-      assign hor_link_o[d][c] = links_sif_lo[port_lp];
+      // router row link: W, E, RW, RE
+      localparam port_lp = (d - W) + (2 * c);
+      assign row_links_sif_li[port_lp] = hor_link_i[d][c];
+      assign hor_link_o[d][c] = row_links_sif_lo[port_lp];
     end
   end
 

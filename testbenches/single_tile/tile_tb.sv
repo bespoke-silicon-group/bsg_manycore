@@ -68,7 +68,8 @@ module tile_tb
   // The testbench plays the tile's neighbors on whole packets (link_li, link_lo). A request
   // on the tile's links leaves out one coordinate (bsg_manycore_defines.svh): src_y on W/E,
   // which the testbench restores with the tile's y, as it is in the tile's row; x_cord on
-  // N/S, restored with the tile's x, as it is in the tile's column.
+  // N/S, restored with the tile's x, as it is in the tile's column. A response on W/E
+  // leaves out y_cord, also restored with the tile's y, as it is in its destination row.
   `declare_bsg_ready_and_link_sif_s(`bsg_manycore_packet_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p), tb_fwd_link_s);
   typedef struct packed {
     tb_fwd_link_s fwd;
@@ -77,26 +78,51 @@ module tile_tb
   tb_link_s [S:W] link_li, link_lo;
 
 `ifdef bsg_manycore_row_link_fwd_pack
-  bsg_manycore_link_sif_s [S:W] tile_link_li, tile_link_lo;
-  for (genvar d = W; d <= S; d++) begin: l
-    assign tile_link_li[d].fwd.v = link_li[d].fwd.v;
-    assign tile_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
-    assign tile_link_li[d].rev = link_li[d].rev;
-    assign link_lo[d].fwd.v = tile_link_lo[d].fwd.v;
-    assign link_lo[d].fwd.ready_and_rev = tile_link_lo[d].fwd.ready_and_rev;
-    assign link_lo[d].rev = tile_link_lo[d].rev;
-    if (d == W || d == E) begin: row
-      assign tile_link_li[d].fwd.data =
-        `bsg_manycore_row_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
-      assign link_lo[d].fwd.data =
-        `bsg_manycore_row_link_fwd_unpack(tile_link_lo[d].fwd.data, my_gy, x_cord_width_p, y_cord_width_p);
-    end
-    else begin: col
-      assign tile_link_li[d].fwd.data =
-        `bsg_manycore_col_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
-      assign link_lo[d].fwd.data =
-        `bsg_manycore_col_link_fwd_unpack(tile_link_lo[d].fwd.data, my_gx, x_cord_width_p, y_cord_width_p);
-    end
+`ifdef bsg_manycore_row_link_rev_pack
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_row_link_sif_s [E:W] tile_hor_link_li, tile_hor_link_lo;
+`else
+  // a revision whose W/E links are bsg_manycore_link_sif_s, with whole responses
+  bsg_manycore_link_sif_s [E:W] tile_hor_link_li, tile_hor_link_lo;
+`endif
+  bsg_manycore_link_sif_s [S:N] tile_ver_link_li, tile_ver_link_lo;
+
+  for (genvar d = W; d <= E; d++) begin: row
+    assign tile_hor_link_li[d].fwd.v = link_li[d].fwd.v;
+    assign tile_hor_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
+    assign tile_hor_link_li[d].fwd.data =
+      `bsg_manycore_row_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].fwd.v = tile_hor_link_lo[d].fwd.v;
+    assign link_lo[d].fwd.ready_and_rev = tile_hor_link_lo[d].fwd.ready_and_rev;
+    assign link_lo[d].fwd.data =
+      `bsg_manycore_row_link_fwd_unpack(tile_hor_link_lo[d].fwd.data, my_gy, x_cord_width_p, y_cord_width_p);
+
+    assign tile_hor_link_li[d].rev.v = link_li[d].rev.v;
+    assign tile_hor_link_li[d].rev.ready_and_rev = link_li[d].rev.ready_and_rev;
+    assign link_lo[d].rev.v = tile_hor_link_lo[d].rev.v;
+    assign link_lo[d].rev.ready_and_rev = tile_hor_link_lo[d].rev.ready_and_rev;
+`ifdef bsg_manycore_row_link_rev_pack
+    assign tile_hor_link_li[d].rev.data =
+      `bsg_manycore_row_link_rev_pack(link_li[d].rev.data, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].rev.data =
+      `bsg_manycore_row_link_rev_unpack(tile_hor_link_lo[d].rev.data, my_gy, x_cord_width_p, y_cord_width_p);
+`else
+    assign tile_hor_link_li[d].rev.data = link_li[d].rev.data;
+    assign link_lo[d].rev.data = tile_hor_link_lo[d].rev.data;
+`endif
+  end
+
+  for (genvar d = N; d <= S; d++) begin: col
+    assign tile_ver_link_li[d].fwd.v = link_li[d].fwd.v;
+    assign tile_ver_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
+    assign tile_ver_link_li[d].fwd.data =
+      `bsg_manycore_col_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+    assign tile_ver_link_li[d].rev = link_li[d].rev;
+    assign link_lo[d].fwd.v = tile_ver_link_lo[d].fwd.v;
+    assign link_lo[d].fwd.ready_and_rev = tile_ver_link_lo[d].fwd.ready_and_rev;
+    assign link_lo[d].fwd.data =
+      `bsg_manycore_col_link_fwd_unpack(tile_ver_link_lo[d].fwd.data, my_gx, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].rev = tile_ver_link_lo[d].rev;
   end
 
   bsg_manycore_tile_compute #(
@@ -122,10 +148,10 @@ module tile_tb
     .clk_i(clk)
     ,.reset_i(reset)
     ,.reset_o()
-    ,.ver_link_i(tile_link_li[S:N])
-    ,.ver_link_o(tile_link_lo[S:N])
-    ,.hor_link_i(tile_link_li[E:W])
-    ,.hor_link_o(tile_link_lo[E:W])
+    ,.ver_link_i(tile_ver_link_li)
+    ,.ver_link_o(tile_ver_link_lo)
+    ,.hor_link_i(tile_hor_link_li)
+    ,.hor_link_o(tile_hor_link_lo)
     ,.ver_barrier_link_i('0)
     ,.ver_barrier_link_o()
     ,.hor_barrier_link_i('0)
