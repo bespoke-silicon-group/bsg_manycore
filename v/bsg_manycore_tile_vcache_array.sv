@@ -2,6 +2,9 @@
  *    bsg_manycore_tile_vcache_array.v
  *  
  *    This module instantiates vcaches and associated ruche buffers.
+ *
+ *    The vertical links are [ruche_factor_Y_p:0] per column: [0] neighbor, [1..R] ruche
+ *    (see bsg_manycore_tile_compute_array).
  */
 
 `include "bsg_manycore_defines.svh"
@@ -26,6 +29,9 @@ module bsg_manycore_tile_vcache_array
 
     // Number of tiles in a subarray 
     , parameter `BSG_INV_PARAM(subarray_num_tiles_x_p)
+
+    // 0, or 2 or more
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
 
     , `BSG_INV_PARAM(num_vcache_rows_p )
     , `BSG_INV_PARAM(vcache_addr_width_p )
@@ -59,8 +65,9 @@ module bsg_manycore_tile_vcache_array
     , input  [E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
     , output [E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_o
     
-    , input  [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // [0] neighbor, [1..R] ruche
+    , input  [S:N][subarray_num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][subarray_num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // coord id
     , input [subarray_num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_i
@@ -75,7 +82,7 @@ module bsg_manycore_tile_vcache_array
 
   logic [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0] reset_li, reset_lo;
   wh_link_sif_s [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0][wh_ruche_factor_p-1:0][E:W] wh_link_sif_li, wh_link_sif_lo;
-  bsg_manycore_link_sif_s [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0][S:N] ver_link_sif_li, ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0][S:N][ruche_factor_Y_p:0] ver_link_sif_li, ver_link_sif_lo;
   logic [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_li, global_x_lo;
   logic [num_vcache_rows_p-1:0][subarray_num_tiles_x_p-1:0][y_cord_width_p-1:0] global_y_li, global_y_lo;
 
@@ -88,6 +95,7 @@ module bsg_manycore_tile_vcache_array
         ,.x_cord_width_p(x_cord_width_p)
         ,.y_cord_width_p(y_cord_width_p)
         ,.num_tiles_y_p(num_tiles_y_p)  
+        ,.ruche_factor_Y_p(ruche_factor_Y_p)
         ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
         ,.vcache_addr_width_p(vcache_addr_width_p)
         ,.vcache_data_width_p(vcache_data_width_p)
@@ -127,8 +135,8 @@ module bsg_manycore_tile_vcache_array
         assign global_x_li[y][x] = global_x_i[x];
         assign global_y_li[y][x] = global_y_i[x];
 
-        assign ver_link_sif_o[N][x] = ver_link_sif_lo[y][x][N];
-        assign ver_link_sif_li[y][x][N] = ver_link_sif_i[N][x];
+        assign ver_link_sif_o[N][x][0] = ver_link_sif_lo[y][x][N][0];
+        assign ver_link_sif_li[y][x][N][0] = ver_link_sif_i[N][x][0];
       end
 
       // connect between rows
@@ -137,8 +145,8 @@ module bsg_manycore_tile_vcache_array
         assign global_x_li[y+1][x] = global_x_lo[y][x];
         assign global_y_li[y+1][x] = global_y_lo[y][x];
 
-        assign ver_link_sif_li[y+1][x][N] = ver_link_sif_lo[y][x][S];
-        assign ver_link_sif_li[y][x][S] = ver_link_sif_lo[y+1][x][N];
+        assign ver_link_sif_li[y+1][x][N][0] = ver_link_sif_lo[y][x][S][0];
+        assign ver_link_sif_li[y][x][S][0] = ver_link_sif_lo[y+1][x][N][0];
       end
 
       // connect south
@@ -147,10 +155,71 @@ module bsg_manycore_tile_vcache_array
         assign global_x_o[x] = global_x_lo[y][x];
         assign global_y_o[x] = global_y_lo[y][x];
 
-        assign ver_link_sif_o[S][x] = ver_link_sif_lo[y][x][S];
-        assign ver_link_sif_li[y][x][S] = ver_link_sif_i[S][x];
+        assign ver_link_sif_o[S][x][0] = ver_link_sif_lo[y][x][S][0];
+        assign ver_link_sif_li[y][x][S][0] = ver_link_sif_i[S][x][0];
       end
       
+    end
+  end
+
+
+  // connect vertical ruche links, as in bsg_manycore_tile_compute_array: the north
+  // edge is direct; the south edge and the boundaries between rows are buffered.
+  for (genvar y = 0; y < num_vcache_rows_p; y++) begin: vry
+    for (genvar x = 0; x < subarray_num_tiles_x_p; x++) begin: vrx
+      for (genvar l = 0; l < ruche_factor_Y_p; l++) begin: vrl    // ruche stage
+        localparam ch_lp = l+1;
+        localparam ch_n_lp = ((l+ruche_factor_Y_p-1) % ruche_factor_Y_p)+1;
+        localparam ch_s_lp = ((l+1) % ruche_factor_Y_p)+1;
+
+        if (y == 0) begin: n
+          assign ver_link_sif_o[N][x][ch_lp] = ver_link_sif_lo[y][x][N][ch_lp];
+          assign ver_link_sif_li[y][x][N][ch_lp] = ver_link_sif_i[N][x][ch_lp];
+        end
+
+        if (y == num_vcache_rows_p-1) begin: s
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_n (
+            .i(ver_link_sif_i[S][x][ch_lp])
+            ,.o(ver_link_sif_li[y][x][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_s (
+            .i(ver_link_sif_lo[y][x][S][ch_lp])
+            ,.o(ver_link_sif_o[S][x][ch_s_lp])
+          );
+        end
+        else begin: sn
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_n (
+            .i(ver_link_sif_lo[y+1][x][N][ch_lp])
+            ,.o(ver_link_sif_li[y][x][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_s (
+            .i(ver_link_sif_lo[y][x][S][ch_lp])
+            ,.o(ver_link_sif_li[y+1][x][N][ch_s_lp])
+          );
+        end
+      end
     end
   end
 

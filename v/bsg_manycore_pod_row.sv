@@ -1,12 +1,15 @@
 /**
  *    bsg_manycore_pod_row.sv
  *
- *    A row of pods: a 2D mesh with, when ruche_factor_X_p > 0, half ruche X.
+ *    A row of pods: a 2D mesh with, when ruche_factor_X_p > 0, ruche X and, when
+ *    ruche_factor_Y_p > 0, ruche Y.
  *
  *    Each row of tiles has edge_links_lp horizontal links on each side of the pod row:
  *    [0] is the neighbor link and, when ruche_factor_X_p > 0, [1] is one ruche link
  *    (ruche link [2] of the pod on the west, [1] on the east). The other ruche links
- *    and all barrier links are tied off here.
+ *    and the horizontal barrier links are tied off here. The vertical links,
+ *    [ruche_factor_Y_p:0], and vertical barrier links, [barrier_ruche_factor_Y_p:0],
+ *    of each pod leave the pod row (see bsg_manycore_pod).
  */
 
 
@@ -26,8 +29,12 @@ module bsg_manycore_pod_row
     , `BSG_INV_PARAM(data_width_p)
     // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
-    // 1 or more
+    // 0, or 2 or more with ruche_factor_X_p > 0
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
+    // 0 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
+    // 0 without ruche Y; otherwise 2 or more
+    , `BSG_INV_PARAM(barrier_ruche_factor_Y_p)
     , num_subarray_x_p=1
     , num_subarray_y_p=1
     , num_vcache_rows_p=1
@@ -83,9 +90,13 @@ module bsg_manycore_pod_row
     input clk_i
     , input [num_pods_x_p-1:0][num_tiles_x_p-1:0] reset_i
     
-    // vertical router links 
-    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // vertical router links: [0] neighbor, [1..R] ruche
+    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+
+    // vertical barrier links: [0] neighbor, [1..B] ruche
+    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_i
+    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_o
 
     // vcache wormhole links
     , input  [E:W][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
@@ -110,11 +121,12 @@ module bsg_manycore_pod_row
   // Instantiate pods
   bsg_manycore_row_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_li;
   bsg_manycore_row_link_sif_s [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0] hor_link_sif_lo;
-  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0] ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0][ruche_factor_Y_p:0] ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0][ruche_factor_Y_p:0] ver_link_sif_lo;
   wh_link_sif_s [num_pods_x_p-1:0][S:N][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [num_pods_x_p-1:0][S:N][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_lo;
   logic [num_pods_x_p-1:0][E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_li, hor_barrier_link_lo;
+  logic [num_pods_x_p-1:0][S:N][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_li, ver_barrier_link_lo;
 
   for (genvar x = 0; x < num_pods_x_p; x++) begin: px
 
@@ -128,7 +140,9 @@ module bsg_manycore_pod_row
       ,.addr_width_p(addr_width_p)
       ,.data_width_p(data_width_p)
       ,.ruche_factor_X_p(ruche_factor_X_p)
+      ,.ruche_factor_Y_p(ruche_factor_Y_p)
       ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
+      ,.barrier_ruche_factor_Y_p(barrier_ruche_factor_Y_p)
       
       ,.num_subarray_x_p(num_subarray_x_p)
       ,.num_subarray_y_p(num_subarray_y_p)
@@ -169,6 +183,8 @@ module bsg_manycore_pod_row
       ,.ver_link_sif_o(ver_link_sif_lo[x])
       ,.hor_barrier_link_i(hor_barrier_link_li[x])
       ,.hor_barrier_link_o(hor_barrier_link_lo[x])
+      ,.ver_barrier_link_i(ver_barrier_link_li[x])
+      ,.ver_barrier_link_o(ver_barrier_link_lo[x])
 
       ,.north_wh_link_sif_i(wh_link_sif_li[x][N])
       ,.north_wh_link_sif_o(wh_link_sif_lo[x][N])
@@ -187,6 +203,12 @@ module bsg_manycore_pod_row
     // connect vertical local_links to south
     assign ver_link_sif_o[S][x] = ver_link_sif_lo[x][S];
     assign ver_link_sif_li[x][S] = ver_link_sif_i[S][x];
+
+    // connect vertical barrier links
+    assign ver_barrier_link_o[N][x] = ver_barrier_link_lo[x][N];
+    assign ver_barrier_link_li[x][N] = ver_barrier_link_i[N][x];
+    assign ver_barrier_link_o[S][x] = ver_barrier_link_lo[x][S];
+    assign ver_barrier_link_li[x][S] = ver_barrier_link_i[S][x];
 
     // connect horizontal links between pods
     if (x < num_pods_x_p-1) begin
@@ -286,7 +308,9 @@ module bsg_manycore_pod_row
     assign hor_barrier_link_li[num_pods_x_p-1][E][y][0] = 1'b0;
 
     // ruche west
-    assign hor_barrier_link_li[0][W][y][1] = 1'b0;
+    if (barrier_ruche_factor_X_p > 0) begin: brw
+      assign hor_barrier_link_li[0][W][y][1] = 1'b0;
+    end
     for (genvar r = 1; r < barrier_ruche_factor_X_p; r++) begin
       if (barrier_ruche_factor_X_p % 2 == 0) begin
         assign hor_barrier_link_li[0][W][y][r+1] = ((r%2)==0) ? 1'b0 : 1'b1;

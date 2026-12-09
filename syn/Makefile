@@ -54,6 +54,8 @@ endif
 ifneq ($(DESIGN_NAME),bsg_manycore_tile_vcache)
 VPARAMS += ruche_factor_X_p=3
 VPARAMS += barrier_ruche_factor_X_p=3
+VPARAMS += ruche_factor_Y_p=0
+VPARAMS += barrier_ruche_factor_Y_p=0
 endif
 
 ifeq ($(DESIGN_NAME),bsg_manycore_pod)

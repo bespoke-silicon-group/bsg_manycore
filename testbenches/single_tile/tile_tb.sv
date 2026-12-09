@@ -144,7 +144,9 @@ module tile_tb
     ,.vcache_sets_p(vcache_sets_p)
     ,.ipoly_hashing_p(ipoly_hashing_p)
     ,.ruche_factor_X_p(0)
+    ,.ruche_factor_Y_p(0)
     ,.barrier_ruche_factor_X_p(3)
+    ,.barrier_ruche_factor_Y_p(0)
   ) dut (
     .clk_i(clk)
     ,.reset_i(reset)

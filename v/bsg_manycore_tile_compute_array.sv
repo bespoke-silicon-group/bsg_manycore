@@ -1,12 +1,14 @@
 /**
  *    bsg_manycore_tile_compute_array.sv
  *
- *    A subarray of compute tiles: a 2D mesh with, when ruche_factor_X_p > 0, half ruche X.
+ *    A subarray of compute tiles: a 2D mesh with, when ruche_factor_X_p > 0, ruche X
+ *    and, when ruche_factor_Y_p > 0, ruche Y.
  *
  *    The horizontal links on each side are [ruche_factor_X_p:0] per row: [0] is the
  *    neighbor link and [1..R] are the ruche links (see bsg_manycore_tile_compute).
+ *    The vertical links are [ruche_factor_Y_p:0] per column in the same way, and the
+ *    barrier links [barrier_ruche_factor_X_p:0] and [barrier_ruche_factor_Y_p:0].
  *    The horizontal links are row links (bsg_manycore_row_link_sif_s).
- *    The horizontal barrier links are [barrier_ruche_factor_X_p:0] per row.
  */
 
 `include "bsg_manycore_defines.svh"
@@ -26,6 +28,8 @@ module bsg_manycore_tile_compute_array
 
     // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
+    // 0, or 2 or more with ruche_factor_X_p > 0
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
 
     // Number of tiles in the entire pod
     , `BSG_INV_PARAM(parameter int num_tiles_x_p)
@@ -46,8 +50,9 @@ module bsg_manycore_tile_compute_array
     , `BSG_INV_PARAM(addr_width_p )
     , `BSG_INV_PARAM(data_width_p ) // 32
 
-    // barrier ruche factor, 1 or more
+    // barrier ruche factors, 0 or more; Y is 0 without ruche Y, otherwise 2 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
+    , `BSG_INV_PARAM(barrier_ruche_factor_Y_p)
 
     // IPOLY hashing
     , `BSG_INV_PARAM(ipoly_hashing_p)
@@ -89,13 +94,13 @@ module bsg_manycore_tile_compute_array
     , input  [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
     , output [E:W][subarray_num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
 
-    // vertical -- {S,N}
-    , input  [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][subarray_num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // vertical -- {S,N}: [0] neighbor, [1..R] ruche
+    , input  [S:N][subarray_num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][subarray_num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // barrier links
-    , input  [S:N][subarray_num_tiles_x_p-1:0] ver_barrier_link_i
-    , output [S:N][subarray_num_tiles_x_p-1:0] ver_barrier_link_o
+    , input  [S:N][subarray_num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_i
+    , output [S:N][subarray_num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_o
     , input  [E:W][subarray_num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_i
     , output [E:W][subarray_num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_o
 
@@ -128,7 +133,7 @@ module bsg_manycore_tile_compute_array
   // Instantiate tiles.
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  bsg_manycore_link_sif_s [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][S:N] ver_link_in, ver_link_out;
+  bsg_manycore_link_sif_s [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][S:N][ruche_factor_Y_p:0] ver_link_in, ver_link_out;
   bsg_manycore_row_link_sif_s [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][E:W][ruche_factor_X_p:0] hor_link_in, hor_link_out;
 
   logic [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_li, global_x_lo;
@@ -136,7 +141,7 @@ module bsg_manycore_tile_compute_array
 
   logic [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0] reset_li, reset_lo;
 
-  logic [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][S:N] ver_barrier_link_li, ver_barrier_link_lo;
+  logic [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][S:N][barrier_ruche_factor_Y_p:0] ver_barrier_link_li, ver_barrier_link_lo;
   logic [subarray_num_tiles_y_p-1:0][subarray_num_tiles_x_p-1:0][E:W][barrier_ruche_factor_X_p:0] hor_barrier_link_li, hor_barrier_link_lo;
 
   for (genvar r = 0; r < subarray_num_tiles_y_p; r++) begin: y
@@ -161,7 +166,9 @@ module bsg_manycore_tile_compute_array
         ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
         ,.vcache_sets_p(vcache_sets_p)
         ,.ruche_factor_X_p(ruche_factor_X_p)
+        ,.ruche_factor_Y_p(ruche_factor_Y_p)
         ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
+        ,.barrier_ruche_factor_Y_p(barrier_ruche_factor_Y_p)
         ,.ipoly_hashing_p(ipoly_hashing_p)
       ) tile (
         .clk_i(clk_i[c/(subarray_num_tiles_x_p/num_clk_ports_p)])
@@ -213,29 +220,29 @@ module bsg_manycore_tile_compute_array
   end
 
 
-  // stitch vertical links and vertical barrier links
+  // stitch vertical neighbor links [0] and vertical barrier links [0]
   for (genvar r = 0; r < subarray_num_tiles_y_p; r++) begin: vr
     for (genvar c = 0; c < subarray_num_tiles_x_p; c++) begin: vc
       if (r == 0) begin: n
-        assign ver_link_in[r][c][N] = ver_link_sif_i[N][c];
-        assign ver_link_sif_o[N][c] = ver_link_out[r][c][N];
-        assign ver_barrier_link_li[r][c][N] = ver_barrier_link_i[N][c];
-        assign ver_barrier_link_o[N][c] = ver_barrier_link_lo[r][c][N];
+        assign ver_link_in[r][c][N][0] = ver_link_sif_i[N][c][0];
+        assign ver_link_sif_o[N][c][0] = ver_link_out[r][c][N][0];
+        assign ver_barrier_link_li[r][c][N][0] = ver_barrier_link_i[N][c][0];
+        assign ver_barrier_link_o[N][c][0] = ver_barrier_link_lo[r][c][N][0];
       end
       else begin: nn
-        assign ver_link_in[r][c][N] = ver_link_out[r-1][c][S];
-        assign ver_barrier_link_li[r][c][N] = ver_barrier_link_lo[r-1][c][S];
+        assign ver_link_in[r][c][N][0] = ver_link_out[r-1][c][S][0];
+        assign ver_barrier_link_li[r][c][N][0] = ver_barrier_link_lo[r-1][c][S][0];
       end
 
       if (r == subarray_num_tiles_y_p-1) begin: s
-        assign ver_link_in[r][c][S] = ver_link_sif_i[S][c];
-        assign ver_link_sif_o[S][c] = ver_link_out[r][c][S];
-        assign ver_barrier_link_li[r][c][S] = ver_barrier_link_i[S][c];
-        assign ver_barrier_link_o[S][c] = ver_barrier_link_lo[r][c][S];
+        assign ver_link_in[r][c][S][0] = ver_link_sif_i[S][c][0];
+        assign ver_link_sif_o[S][c][0] = ver_link_out[r][c][S][0];
+        assign ver_barrier_link_li[r][c][S][0] = ver_barrier_link_i[S][c][0];
+        assign ver_barrier_link_o[S][c][0] = ver_barrier_link_lo[r][c][S][0];
       end
       else begin: sn
-        assign ver_link_in[r][c][S] = ver_link_out[r+1][c][N];
-        assign ver_barrier_link_li[r][c][S] = ver_barrier_link_lo[r+1][c][N];
+        assign ver_link_in[r][c][S][0] = ver_link_out[r+1][c][N][0];
+        assign ver_barrier_link_li[r][c][S][0] = ver_barrier_link_lo[r+1][c][N][0];
       end
     end
   end
@@ -413,6 +420,130 @@ module bsg_manycore_tile_compute_array
         if (c == 0) begin: w
           assign hor_barrier_link_o[W][r][ch_lp] = hor_barrier_link_lo[r][c][W][ch_lp];
           assign hor_barrier_link_li[r][c][W][ch_lp] = hor_barrier_link_i[W][r][ch_lp];
+        end
+      end
+    end
+  end
+
+
+  // stitch vertical ruche links, as the horizontal ones: southbound stage l becomes
+  // (l+1)%R and northbound stage l becomes (l+R-1)%R. The north edge is direct; the
+  // south edge and the boundaries between rows are buffered.
+  for (genvar r = 0; r < subarray_num_tiles_y_p; r++) begin: vrr
+    for (genvar c = 0; c < subarray_num_tiles_x_p; c++) begin: vrc
+      for (genvar l = 0; l < ruche_factor_Y_p; l++) begin: vrl    // ruche stage
+        localparam ch_lp = l+1;
+        localparam ch_n_lp = ((l+ruche_factor_Y_p-1) % ruche_factor_Y_p)+1;
+        localparam ch_s_lp = ((l+1) % ruche_factor_Y_p)+1;
+
+        if (r == subarray_num_tiles_y_p-1) begin: rl
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_n (
+            .i(ver_link_sif_i[S][c][ch_lp])
+            ,.o(ver_link_in[r][c][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_s (
+            .i(ver_link_out[r][c][S][ch_lp])
+            ,.o(ver_link_sif_o[S][c][ch_s_lp])
+          );
+        end
+        else begin: rn
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_n (
+            .i(ver_link_out[r+1][c][N][ch_lp])
+            ,.o(ver_link_in[r][c][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(manycore_link_sif_width_lp)
+            ,.ruche_factor_p(ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) rb_s (
+            .i(ver_link_out[r][c][S][ch_lp])
+            ,.o(ver_link_in[r+1][c][N][ch_s_lp])
+          );
+        end
+
+        // north edge
+        if (r == 0) begin: n
+          assign ver_link_sif_o[N][c][ch_lp] = ver_link_out[r][c][N][ch_lp];
+          assign ver_link_in[r][c][N][ch_lp] = ver_link_sif_i[N][c][ch_lp];
+        end
+      end
+    end
+  end
+
+
+  // stitch vertical barrier ruche links
+  for (genvar r = 0; r < subarray_num_tiles_y_p; r++) begin: bvr
+    for (genvar c = 0; c < subarray_num_tiles_x_p; c++) begin: bvc
+      for (genvar l = 0; l < barrier_ruche_factor_Y_p; l++) begin: bvl
+        localparam ch_lp = l+1;
+        localparam ch_n_lp = ((l+barrier_ruche_factor_Y_p-1) % barrier_ruche_factor_Y_p)+1;
+        localparam ch_s_lp = ((l+1) % barrier_ruche_factor_Y_p)+1;
+
+        if (r == subarray_num_tiles_y_p-1) begin: rl
+          bsg_ruche_buffer #(
+            .width_p(1)
+            ,.ruche_factor_p(barrier_ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) brb_n (
+            .i(ver_barrier_link_i[S][c][ch_lp])
+            ,.o(ver_barrier_link_li[r][c][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(1)
+            ,.ruche_factor_p(barrier_ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) brb_s (
+            .i(ver_barrier_link_lo[r][c][S][ch_lp])
+            ,.o(ver_barrier_link_o[S][c][ch_s_lp])
+          );
+        end
+        else begin: rn
+          bsg_ruche_buffer #(
+            .width_p(1)
+            ,.ruche_factor_p(barrier_ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) brb_n (
+            .i(ver_barrier_link_lo[r+1][c][N][ch_lp])
+            ,.o(ver_barrier_link_li[r][c][S][ch_n_lp])
+          );
+
+          bsg_ruche_buffer #(
+            .width_p(1)
+            ,.ruche_factor_p(barrier_ruche_factor_Y_p)
+            ,.ruche_stage_p(l)
+            ,.harden_p(1)
+          ) brb_s (
+            .i(ver_barrier_link_lo[r][c][S][ch_lp])
+            ,.o(ver_barrier_link_li[r+1][c][N][ch_s_lp])
+          );
+        end
+
+        // north edge
+        if (r == 0) begin: n
+          assign ver_barrier_link_o[N][c][ch_lp] = ver_barrier_link_lo[r][c][N][ch_lp];
+          assign ver_barrier_link_li[r][c][N][ch_lp] = ver_barrier_link_i[N][c][ch_lp];
         end
       end
     end

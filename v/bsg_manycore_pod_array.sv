@@ -2,9 +2,15 @@
  *    bsg_manycore_pod_array.sv
  *
  *    this module instantiates an array of pods: a 2D mesh with, when
- *    ruche_factor_X_p > 0, half ruche X. Each row of tiles has edge_links_lp
- *    horizontal links on each side: [0] is the neighbor link and, when
- *    ruche_factor_X_p > 0, [1] is a ruche link (see bsg_manycore_pod_row).
+ *    ruche_factor_X_p > 0, ruche X and, when ruche_factor_Y_p > 0, ruche Y.
+ *    Each row of tiles has edge_links_lp horizontal links on each side: [0] is
+ *    the neighbor link and, when ruche_factor_X_p > 0, [1] is a ruche link (see
+ *    bsg_manycore_pod_row).
+ *
+ *    The vertical links, [ruche_factor_Y_p:0] per column, connect the pod rows
+ *    and leave the array on the north and south. The vertical barrier links
+ *    connect the pod rows when barrier_ruche_factor_Y_p > 0, and are tied off at
+ *    the north and south of the array (and between pod rows otherwise).
  *
  */
 
@@ -26,8 +32,12 @@ module bsg_manycore_pod_array
     , `BSG_INV_PARAM(data_width_p)
     // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
-    // 1 or more
+    // 0, or 2 or more with ruche_factor_X_p > 0
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
+    // 0 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
+    // 0 without ruche Y; otherwise 2 or more
+    , `BSG_INV_PARAM(barrier_ruche_factor_Y_p)
 
     , num_subarray_x_p=1
     , num_subarray_y_p=1
@@ -83,9 +93,9 @@ module bsg_manycore_pod_array
   (
     input clk_i
 
-    // vertical router links 
-    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // vertical router links: [0] neighbor, [1..R] ruche
+    , input  [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // vcache wormhole links
     , input  [E:W][num_pods_y_p-1:0][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
@@ -109,8 +119,9 @@ module bsg_manycore_pod_array
 
   bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
   bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0] ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][ruche_factor_Y_p:0] ver_link_sif_lo;
+  logic [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_li, ver_barrier_link_lo;
 
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_lo;
@@ -153,7 +164,9 @@ module bsg_manycore_pod_array
       ,.data_width_p(data_width_p)
 
       ,.ruche_factor_X_p(ruche_factor_X_p)
+      ,.ruche_factor_Y_p(ruche_factor_Y_p)
       ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
+      ,.barrier_ruche_factor_Y_p(barrier_ruche_factor_Y_p)
       ,.num_pods_x_p(num_pods_x_p)    
   
       ,.num_subarray_x_p(num_subarray_x_p)
@@ -192,6 +205,8 @@ module bsg_manycore_pod_array
       ,.hor_link_sif_o(hor_link_sif_lo[y])
       ,.ver_link_sif_i(ver_link_sif_li[y])
       ,.ver_link_sif_o(ver_link_sif_lo[y])
+      ,.ver_barrier_link_i(ver_barrier_link_li[y])
+      ,.ver_barrier_link_o(ver_barrier_link_lo[y])
 
       ,.wh_link_sif_i(wh_link_sif_li[y])
       ,.wh_link_sif_o(wh_link_sif_lo[y])
@@ -219,9 +234,45 @@ module bsg_manycore_pod_array
     end
 
     // connect vertical local links between pods
+    // A pod row's south ruche links are already rotated by one row (the south vcache
+    // array buffers its south side), so they connect directly to the next pod row.
+    // Pod rows are two pod_y coordinates apart, so Y coordinates skip values between
+    // these physically adjacent rows; see the configuration check below.
     if (y < num_pods_y_p-1) begin
       assign ver_link_sif_li[y+1][N] = ver_link_sif_lo[y][S];
       assign ver_link_sif_li[y][S] = ver_link_sif_lo[y+1][N];
+    end
+
+    // vertical barrier links between pods; the south ruche links are already rotated
+    if (y < num_pods_y_p-1) begin: vb
+      if (barrier_ruche_factor_Y_p > 0) begin: c
+        assign ver_barrier_link_li[y+1][N] = ver_barrier_link_lo[y][S];
+        assign ver_barrier_link_li[y][S] = ver_barrier_link_lo[y+1][N];
+      end
+      else begin: t
+        assign ver_barrier_link_li[y+1][N] = '0;
+        assign ver_barrier_link_li[y][S] = '0;
+      end
+    end
+
+    // Tie off the vertical barrier links on the north and south of the array to the
+    // value of an idle link after its inverting ruche buffers, as on the west and east.
+    for (genvar x = 0; x < num_pods_x_p; x++) begin: vbt
+      for (genvar c = 0; c < num_tiles_x_p; c++) begin: col
+        if (y == 0) begin: n
+          assign ver_barrier_link_li[y][N][x][c][0] = 1'b0;
+          for (genvar l = 0; l < barrier_ruche_factor_Y_p; l++) begin: l
+            assign ver_barrier_link_li[y][N][x][c][l+1] =
+              (l > 0) && ((barrier_ruche_factor_Y_p % 2 == 0) ? (l % 2 != 0) : (l % 2 == 0));
+          end
+        end
+        if (y == num_pods_y_p-1) begin: s
+          assign ver_barrier_link_li[y][S][x][c][0] = 1'b0;
+          for (genvar l = 0; l < barrier_ruche_factor_Y_p; l++) begin: l
+            assign ver_barrier_link_li[y][S][x][c][l+1] = (l % 2 != 0);
+          end
+        end
+      end
     end
 
 
@@ -247,6 +298,43 @@ module bsg_manycore_pod_array
   end
 
 
+  // synopsys translate_off
+  // Y ruche configuration check.
+  //
+  // With T = num_tiles_y_p and V = num_vcache_rows_p, pod row k's tiles sit at
+  // Y coordinates {2k, T-V..T-1} (north vcaches), {2k+1, 0..T-1} (compute) and
+  // {2k+2, 0..V-1} (south vcaches). T must be a power of two so the south
+  // vcache rows directly follow the compute rows. Between pod rows, the
+  // G = T-2V coordinates {2k+2, V..T-V-1} have no tile, but the Y ruche links
+  // join the physically adjacent rows on either side, and bsg_mesh_router
+  // counts the gap as G extra rows. Routing still works when:
+  //   - G % R == 0 (R = ruche_factor_Y_p). Requests route XY: the router takes
+  //     local hops until the remaining distance is a multiple of R, then rides
+  //     a ruche link to the destination and cannot leave it. Any other G puts
+  //     requests on a link that misses their destination.
+  //   - R <= V. Responses route YX: the router rides ruche while more than R
+  //     rows remain, then finishes with local hops, since a packet cannot leave
+  //     a ruche link at its destination. The gap makes a destination within R
+  //     rows past it look farther away than it is, so a response could
+  //     overshoot. Vcaches never receive responses, so the nearest response
+  //     destination past a gap is the first compute row, V+1 rows in.
+  // G is even, so R = 2 works for any V >= 2, and G == 0 works for any R.
+  // A single pod row has no gap. Lifting this restriction without changing
+  // bsg_mesh_router is described in bsg_manycore_mesh_node.
+  localparam int y_gap_lp = num_tiles_y_p - 2*num_vcache_rows_p;
+  initial begin
+    if (ruche_factor_Y_p > 0) begin
+      if (!`BSG_IS_POW2(num_tiles_y_p))
+        $fatal(1, "Y ruche requires a power-of-two num_tiles_y_p (%0d).", num_tiles_y_p);
+      if ((num_pods_y_p > 1)
+          && !((y_gap_lp == 0)
+               || ((y_gap_lp > 0) && (y_gap_lp % ruche_factor_Y_p == 0)
+                   && (ruche_factor_Y_p <= num_vcache_rows_p))))
+        $fatal(1, "Y ruche across pod rows requires num_tiles_y_p-2*num_vcache_rows_p == 0, or a positive multiple of ruche_factor_Y_p with ruche_factor_Y_p <= num_vcache_rows_p (num_tiles_y_p=%0d, num_vcache_rows_p=%0d, ruche_factor_Y_p=%0d).",
+          num_tiles_y_p, num_vcache_rows_p, ruche_factor_Y_p);
+    end
+  end
+  // synopsys translate_on
 
 endmodule
 

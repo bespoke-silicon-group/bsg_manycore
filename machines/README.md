@@ -13,7 +13,20 @@ Machine.machine.include parameters
   request, and all links have the same width (v/bsg_manycore_defines.svh).
 
 - BSG_MACHINE_RUCHE_FACTOR_X            =   the [ruche](https://michaeltaylor.org/papers/Jung_NOCS_2020_Ruche_Networks.pdf) factor of the network.
-- BSG_MACHINE_BARRIER_RUCHE_FACTOR_X    =   the ruche factor of barrier network.
+                                            0 (e_network_mesh) or at least 2.
+- BSG_MACHINE_RUCHE_FACTOR_Y            =   the Y ruche factor (default 0). 0, or at least 2 with RUCHE_FACTOR_X > 0
+                                            (e_network_full_ruche_xy). The Y ruche links run through the vcache rows,
+                                            connect the pod rows, and reach the host I/O row below the array. With more
+                                            than one pod row, GLOBAL_Y must be a power of two and GLOBAL_Y - 2*NUM_VCACHE_ROWS
+                                            must be 0, or a multiple of this factor with this factor <= NUM_VCACHE_ROWS
+                                            (for example, factor 2 with 2 vcache rows); see v/bsg_manycore_pod_array.sv.
+- BSG_MACHINE_BARRIER_RUCHE_FACTOR_X    =   the ruche factor of barrier network, 0 or more.
+                                            The barrier has five directions (P/W/E/N/S) with both barrier ruche factors 0,
+                                            seven (plus RW/RE) with this factor > 0, and nine (plus RN/RS) with
+                                            BARRIER_RUCHE_FACTOR_Y > 0.
+- BSG_MACHINE_BARRIER_RUCHE_FACTOR_Y    =   the Y ruche factor of the barrier network (default 0): 0 without Y ruche,
+                                            otherwise at least 2, with BARRIER_RUCHE_FACTOR_X > 0. The vertical barrier
+                                            links connect the pod rows when it is nonzero.
 
 - BSG_MACHINE_NUM_VCACHE_ROWS           =   number of vcache rows on each side of pod (north and south).
 - BSG_MACHINE_VCACHE_SET                =   number of sets in each vcache

@@ -28,7 +28,9 @@ module bsg_nonsynth_manycore_testbench
     , parameter `BSG_INV_PARAM(icache_tag_width_p)
     , parameter `BSG_INV_PARAM(icache_block_size_in_words_p)
     , parameter `BSG_INV_PARAM(ruche_factor_X_p)
+    , parameter `BSG_INV_PARAM(ruche_factor_Y_p)
     , parameter `BSG_INV_PARAM(barrier_ruche_factor_X_p)
+    , parameter `BSG_INV_PARAM(barrier_ruche_factor_Y_p)
 
     , parameter `BSG_INV_PARAM(num_subarray_x_p)
     , parameter `BSG_INV_PARAM(num_subarray_y_p)
@@ -101,7 +103,9 @@ module bsg_nonsynth_manycore_testbench
     $display("[INFO][TESTBENCH] BSG_MACHINE_MEM_CFG                  = %s", bsg_manycore_mem_cfg_p.name());
     $display("[INFO][TESTBENCH] BSG_MACHINE_NETWORK_CFG              = %s", bsg_manycore_network_cfg_p.name());
     $display("[INFO][TESTBENCH] BSG_MACHINE_RUCHE_FACTOR_X           = %d", ruche_factor_X_p);
+    $display("[INFO][TESTBENCH] BSG_MACHINE_RUCHE_FACTOR_Y           = %d", ruche_factor_Y_p);
     $display("[INFO][TESTBENCH] BSG_MACHINE_BARRIER_RUCHE_FACTOR_X   = %d", barrier_ruche_factor_X_p);
+    $display("[INFO][TESTBENCH] BSG_MACHINE_BARRIER_RUCHE_FACTOR_Y   = %d", barrier_ruche_factor_Y_p);
     $display("[INFO][TESTBENCH] BSG_MACHINE_SUBARRAY_X               = %d", num_subarray_x_p);
     $display("[INFO][TESTBENCH] BSG_MACHINE_SUBARRAY_Y               = %d", num_subarray_y_p);
     $display("[INFO][TESTBENCH] BSG_MACHINE_ORIGIN_X_CORD            = %d", `BSG_MACHINE_ORIGIN_X_CORD);
@@ -136,15 +140,26 @@ module bsg_nonsynth_manycore_testbench
 
   // deassert reset when tag programming is done.
   wire reset = ~tag_done_lo;
-  logic reset_r;
+  logic reset_chain_lo;
   bsg_dff_chain #(
     .width_p(1)
     ,.num_stages_p(reset_depth_p)
   ) reset_dff (
     .clk_i(clk_i)
     ,.data_i(reset)
-    ,.data_o(reset_r)
+    ,.data_o(reset_chain_lo)
   );
+
+  // The chain powers up at 0 in 2-state simulators (Verilator), which would
+  // leave the I/O routers and edge tieoffs out of reset for the first
+  // reset_depth_p cycles while their FIFOs hold garbage. Hold reset until the
+  // asserted value has propagated through the chain.
+  logic reset_por_r = 1'b1;
+  always_ff @(posedge clk_i)
+    if (reset_chain_lo === 1'b1)
+      reset_por_r <= 1'b0;
+
+  wire reset_r = reset_chain_lo | reset_por_r;
 
   logic dram_reset_r;
   bsg_sync_sync #(.width_p(1)) dram_reset_bss (
@@ -158,8 +173,9 @@ module bsg_nonsynth_manycore_testbench
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
-  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_li;
-  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_lo;
+  // vertical links on the north and south: [0] neighbor, [1..R] ruche
+  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0][ruche_factor_Y_p:0] ver_link_sif_li;
+  bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0][ruche_factor_Y_p:0] ver_link_sif_lo;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] wh_link_sif_lo;
   // horizontal links on each side: [0] neighbor, [1] ruche
@@ -167,10 +183,13 @@ module bsg_nonsynth_manycore_testbench
   bsg_manycore_row_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
   bsg_manycore_row_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
 
-  // e_network_mesh is ruche_factor_X_p == 0; e_network_half_ruche_x is ruche_factor_X_p > 0.
+  // e_network_mesh is ruche_factor_X_p == 0; e_network_half_ruche_x is ruche_factor_X_p > 0;
+  // e_network_full_ruche_xy is ruche_factor_X_p > 0 and ruche_factor_Y_p > 0.
   // The block is named fi1 because binds and scripts name instances under fi1.DUT.
-  if ((bsg_manycore_network_cfg_p == e_network_mesh) == (ruche_factor_X_p == 0)
-      && ((bsg_manycore_network_cfg_p == e_network_mesh) || (bsg_manycore_network_cfg_p == e_network_half_ruche_x))) begin: fi1
+  localparam bsg_manycore_network_cfg_e network_cfg_lp = (ruche_factor_Y_p > 0)
+    ? e_network_full_ruche_xy
+    : ((ruche_factor_X_p > 0) ? e_network_half_ruche_x : e_network_mesh);
+  if (bsg_manycore_network_cfg_p == network_cfg_lp) begin: fi1
     bsg_manycore_pod_array #(
       .num_tiles_x_p(num_tiles_x_p)
       ,.num_tiles_y_p(num_tiles_y_p)
@@ -181,7 +200,9 @@ module bsg_nonsynth_manycore_testbench
       ,.addr_width_p(addr_width_p)
       ,.data_width_p(data_width_p)
       ,.ruche_factor_X_p(ruche_factor_X_p)
+      ,.ruche_factor_Y_p(ruche_factor_Y_p)
       ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
+      ,.barrier_ruche_factor_Y_p(barrier_ruche_factor_Y_p)
       ,.num_subarray_x_p(num_subarray_x_p)
       ,.num_subarray_y_p(num_subarray_y_p)
 
@@ -229,8 +250,8 @@ module bsg_nonsynth_manycore_testbench
   end
   else begin
     initial begin
-      $fatal(1, "Invalid bsg_manycore_network_cfg_p %s for ruche_factor_X_p=%0d: use e_network_mesh for 0 and e_network_half_ruche_x otherwise.",
-        bsg_manycore_network_cfg_p.name(), ruche_factor_X_p);
+      $fatal(1, "Invalid bsg_manycore_network_cfg_p %s for ruche_factor_X_p=%0d, ruche_factor_Y_p=%0d: use %s.",
+        bsg_manycore_network_cfg_p.name(), ruche_factor_X_p, ruche_factor_Y_p, network_cfg_lp.name());
     end
   end
 
@@ -273,33 +294,105 @@ module bsg_nonsynth_manycore_testbench
     // They require I/O X coordinates 2,4,..., but this formula produces 2,3,... .
     wire [x_cord_width_p-1:0] io_x = x_cord_width_p'((1 << `BSG_SAFE_CLOG2(num_tiles_x_p))+x);
 
-    bsg_manycore_mesh_node #(
-      .x_cord_width_p(x_cord_width_p)
-      ,.y_cord_width_p(y_cord_width_p)
-      ,.addr_width_p(addr_width_p)
-      ,.data_width_p(data_width_p)
-      ,.stub_p(4'b1000) // stub south
-      ,.rev_use_credits_p(rev_use_credits_lp)
-      ,.rev_fifo_els_p(rev_fifo_els_lp)
-    ) io_rtr (
-      .clk_i(clk_i)
-      ,.reset_i(reset_r)
+    if (ruche_factor_Y_p > 0) begin: ruche_y
+      // XY requests addressed to the I/O row arrive on ruche Y links.
+      bsg_manycore_link_sif_s [ruche_factor_Y_p-1:0][S:N] io_ruche_link_li, io_ruche_link_lo;
+      bsg_manycore_link_sif_s [ruche_factor_Y_p-1:0] edge_ruche_link_li, edge_ruche_link_lo;
 
-      ,.row_links_sif_i(io_row_link_sif_li[x])
-      ,.row_links_sif_o(io_row_link_sif_lo[x])
-      ,.col_links_sif_i(io_col_link_sif_li[x])
-      ,.col_links_sif_o(io_col_link_sif_lo[x])
+      bsg_manycore_io_router_ruche_y #(
+        .x_cord_width_p(x_cord_width_p)
+        ,.y_cord_width_p(y_cord_width_p)
+        ,.addr_width_p(addr_width_p)
+        ,.data_width_p(data_width_p)
+        ,.ruche_factor_Y_p(ruche_factor_Y_p)
+      ) io_rtr (
+        .clk_i(clk_i)
+        ,.reset_i(reset_r)
 
-      ,.proc_link_sif_i(io_proc_link_sif_li[x])
-      ,.proc_link_sif_o(io_proc_link_sif_lo[x])
+        ,.row_links_sif_i(io_row_link_sif_li[x])
+        ,.row_links_sif_o(io_row_link_sif_lo[x])
+        ,.col_links_sif_i(io_col_link_sif_li[x])
+        ,.col_links_sif_o(io_col_link_sif_lo[x])
 
-      ,.global_x_i(io_x)
-      ,.global_y_i(y_cord_width_p'(`BSG_MACHINE_HOST_Y_CORD))
-    );
+        ,.ver_ruche_link_i(io_ruche_link_li)
+        ,.ver_ruche_link_o(io_ruche_link_lo)
+
+        ,.proc_link_sif_i(io_proc_link_sif_li[x])
+        ,.proc_link_sif_o(io_proc_link_sif_lo[x])
+
+        ,.global_x_i(io_x)
+        ,.global_y_i(y_cord_width_p'(`BSG_MACHINE_HOST_Y_CORD))
+      );
+
+      for (genvar l = 0; l < ruche_factor_Y_p; l++) begin: lane
+        // north: the array's south ruche links are already rotated by one row
+        assign io_ruche_link_li[l][N] = ver_link_sif_lo[S][x][l+1];
+        assign ver_link_sif_li[S][x][l+1] = io_ruche_link_lo[l][N];
+
+        // south: rotate one more row, as the vcache array does on its south
+        // side, then terminate below the I/O row.
+        bsg_ruche_buffer #(
+          .width_p($bits(bsg_manycore_link_sif_s))
+          ,.ruche_factor_p(ruche_factor_Y_p)
+          ,.ruche_stage_p(l)
+        ) rb_in (
+          .i(edge_ruche_link_li[l])
+          ,.o(io_ruche_link_li[(l+ruche_factor_Y_p-1)%ruche_factor_Y_p][S])
+        );
+        bsg_ruche_buffer #(
+          .width_p($bits(bsg_manycore_link_sif_s))
+          ,.ruche_factor_p(ruche_factor_Y_p)
+          ,.ruche_stage_p(l)
+        ) rb_out (
+          .i(io_ruche_link_lo[l][S])
+          ,.o(edge_ruche_link_lo[(l+1)%ruche_factor_Y_p])
+        );
+
+        bsg_manycore_ruche_y_link_sif_tieoff #(
+          .addr_width_p(addr_width_p)
+          ,.data_width_p(data_width_p)
+          ,.x_cord_width_p(x_cord_width_p)
+          ,.y_cord_width_p(y_cord_width_p)
+          ,.ruche_factor_Y_p(ruche_factor_Y_p)
+          ,.ruche_stage_p(l)
+          ,.north_not_south_p(1'b0)
+        ) tieoff (
+          .clk_i(clk_i)
+          ,.reset_i(reset_r)
+          ,.link_sif_i(edge_ruche_link_lo[l])
+          ,.link_sif_o(edge_ruche_link_li[l])
+        );
+      end
+    end
+    else begin: mesh
+      bsg_manycore_mesh_node #(
+        .x_cord_width_p(x_cord_width_p)
+        ,.y_cord_width_p(y_cord_width_p)
+        ,.addr_width_p(addr_width_p)
+        ,.data_width_p(data_width_p)
+        ,.stub_p(4'b1000) // stub south
+        ,.rev_use_credits_p(rev_use_credits_lp)
+        ,.rev_fifo_els_p(rev_fifo_els_lp)
+      ) io_rtr (
+        .clk_i(clk_i)
+        ,.reset_i(reset_r)
+
+        ,.row_links_sif_i(io_row_link_sif_li[x])
+        ,.row_links_sif_o(io_row_link_sif_lo[x])
+        ,.col_links_sif_i(io_col_link_sif_li[x])
+        ,.col_links_sif_o(io_col_link_sif_lo[x])
+
+        ,.proc_link_sif_i(io_proc_link_sif_li[x])
+        ,.proc_link_sif_o(io_proc_link_sif_lo[x])
+
+        ,.global_x_i(io_x)
+        ,.global_y_i(y_cord_width_p'(`BSG_MACHINE_HOST_Y_CORD))
+      );
+    end
 
     // connect to pod array; the south link is stubbed
-    assign ver_link_sif_li[S][x] = io_col_link_sif_lo[x][N];
-    assign io_col_link_sif_li[x][N] = ver_link_sif_lo[S][x];
+    assign ver_link_sif_li[S][x][0] = io_col_link_sif_lo[x][N];
+    assign io_col_link_sif_li[x][N] = ver_link_sif_lo[S][x][0];
     assign io_col_link_sif_li[x][S] = '0;
 
     // connect between io rtr
@@ -761,9 +854,27 @@ module bsg_nonsynth_manycore_testbench
     ) ver_n_tieoff (
       .clk_i(clk_i)
       ,.reset_i(reset_r)
-      ,.link_sif_i(ver_link_sif_lo[N][i])
-      ,.link_sif_o(ver_link_sif_li[N][i])
+      ,.link_sif_i(ver_link_sif_lo[N][i][0])
+      ,.link_sif_o(ver_link_sif_li[N][i][0])
     );
+
+    // ruche Y links on the north, terminated without rotation (like ruche X on the west)
+    for (genvar l = 0; l < ruche_factor_Y_p; l++) begin: rn
+      bsg_manycore_ruche_y_link_sif_tieoff #(
+        .addr_width_p(addr_width_p)
+        ,.data_width_p(data_width_p)
+        ,.x_cord_width_p(x_cord_width_p)
+        ,.y_cord_width_p(y_cord_width_p)
+        ,.ruche_factor_Y_p(ruche_factor_Y_p)
+        ,.ruche_stage_p(l)
+        ,.north_not_south_p(1'b1)
+      ) ver_rn_tieoff (
+        .clk_i(clk_i)
+        ,.reset_i(reset_r)
+        ,.link_sif_i(ver_link_sif_lo[N][i][l+1])
+        ,.link_sif_o(ver_link_sif_li[N][i][l+1])
+      );
+    end
   end
 
 

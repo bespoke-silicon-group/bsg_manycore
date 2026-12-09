@@ -194,4 +194,5 @@ VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_reg_id_decode.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_eva_to_npa.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_dram_hash_function.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_link_sif_tieoff.sv
+VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_manycore_ruche_y_link_sif_tieoff.sv
 VSOURCES += $(BSG_MANYCORE_DIR)/v/bsg_ruche_buffer.sv

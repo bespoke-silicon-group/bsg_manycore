@@ -5,6 +5,9 @@
  *    and bsg_manycore_link_to cache adapter, and bsg_cache dma to wormhole adapter.
  *    this tile can connect to the top and bottom side of the compute tile array.
  *    the vcache DMA interface is connected to the horizontal 1D wormhole ruche network.
+ *
+ *    The vertical links are [ruche_factor_Y_p:0]: [0] to the router's N/S, [1] to RN/RS,
+ *    [2..R] pass through (see bsg_manycore_tile_compute).
  */
 
 `include "bsg_manycore_defines.svh"
@@ -20,6 +23,9 @@ module bsg_manycore_tile_vcache
     , `BSG_INV_PARAM(y_cord_width_p)
 
     , `BSG_INV_PARAM(num_tiles_y_p)
+
+    // 0, or 2 or more
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
 
     , `BSG_INV_PARAM(vcache_addr_width_p)
     , `BSG_INV_PARAM(vcache_data_width_p)
@@ -44,6 +50,9 @@ module bsg_manycore_tile_vcache
 
     , y_subcord_width_lp = `BSG_SAFE_CLOG2(num_tiles_y_p)
 
+    , dims_lp = (ruche_factor_Y_p > 0) ? 4 : 2
+    , dirs_lp = (dims_lp*2)
+
     , manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
 
@@ -62,8 +71,9 @@ module bsg_manycore_tile_vcache
     , input  [wh_ruche_factor_p-1:0][E:W][wh_link_sif_width_lp-1:0] wh_link_sif_i
     , output [wh_ruche_factor_p-1:0][E:W][wh_link_sif_width_lp-1:0] wh_link_sif_o  
 
-    , input  [S:N][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // [0] neighbor, [1..R] ruche
+    , input  [S:N][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // manycore cord
     , input [x_cord_width_p-1:0] global_x_i
@@ -120,10 +130,14 @@ module bsg_manycore_tile_vcache
 
   // mesh router
   // vcache connects to P
+  // router row links {re,rw,e,w}, all stubbed (just {e,w} without ruche Y), and
+  // column links {rs,rn,s,n} (just {s,n} without ruche Y)
   `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  bsg_manycore_row_link_sif_s [E:W] row_link_sif_li;
-  bsg_manycore_link_sif_s [S:N] link_sif_li;
-  bsg_manycore_link_sif_s [S:N] link_sif_lo;
+  localparam row_links_lp = (dims_lp > 2) ? 4 : 2;
+  localparam col_links_lp = (dims_lp > 3) ? 4 : 2;
+  bsg_manycore_row_link_sif_s [row_links_lp-1:0] row_link_sif_li;
+  bsg_manycore_link_sif_s [col_links_lp-1:0] link_sif_li;
+  bsg_manycore_link_sif_s [col_links_lp-1:0] link_sif_lo;
   bsg_manycore_link_sif_s proc_link_sif_li;
   bsg_manycore_link_sif_s proc_link_sif_lo;
   
@@ -132,9 +146,13 @@ module bsg_manycore_tile_vcache
     ,.y_cord_width_p(y_cord_width_p)
     ,.data_width_p(data_width_p)
     ,.addr_width_p(addr_width_p)
+    ,.dims_p(dims_lp)
+    ,.ruche_factor_Y_p(ruche_factor_Y_p)
     // Because vcaches do not initiate packets, and there are no clients on the same Row,
     // horizontal manycore links are unnecessary.
-    ,.stub_p(4'b0011) // stub E and W
+    ,.stub_p(dirs_lp'((ruche_factor_Y_p > 0) ? 8'b00110011 : 4'b0011)) // stub E, W (and RE, RW)
+    ,.fwd_fifo_els_p('{default:2})
+    ,.rev_fifo_els_p('{default:2})
   ) rtr (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
@@ -151,10 +169,21 @@ module bsg_manycore_tile_vcache
     ,.global_y_i(global_y_r)
   );
 
-  assign ver_link_sif_o[S] = link_sif_lo[S];
-  assign link_sif_li[S] = ver_link_sif_i[S];
-  assign ver_link_sif_o[N] = link_sif_lo[N];
-  assign link_sif_li[N] = ver_link_sif_i[N];
+  // connect vertical links that end at the router: [0] to N/S, [1] to RN/RS
+  for (genvar d = N; d <= S; d++) begin: vl
+    for (genvar c = 0; c <= `BSG_MIN(ruche_factor_Y_p, 1); c++) begin: vc
+      // router column link: N, S, RN, RS
+      localparam port_lp = (d - N) + (2 * c);
+      assign link_sif_li[port_lp] = ver_link_sif_i[d][c];
+      assign ver_link_sif_o[d][c] = link_sif_lo[port_lp];
+    end
+  end
+
+  // vertical ruche links that pass through
+  for (genvar c = 2; c <= ruche_factor_Y_p; c++) begin: vf
+    assign ver_link_sif_o[S][c] = ver_link_sif_i[N][c];
+    assign ver_link_sif_o[N][c] = ver_link_sif_i[S][c];
+  end
 
   assign row_link_sif_li = '0;
 

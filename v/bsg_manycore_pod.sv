@@ -1,11 +1,15 @@
 /**
  *    bsg_manycore_pod.sv
  *
- *    manycore pod: a 2D mesh with, when ruche_factor_X_p > 0, half ruche X.
+ *    manycore pod: a 2D mesh with, when ruche_factor_X_p > 0, ruche X and, when
+ *    ruche_factor_Y_p > 0, ruche Y.
  *
  *    The horizontal links on each side are [ruche_factor_X_p:0] per row: [0] is the
  *    neighbor link and [1..R] are the ruche links (see bsg_manycore_tile_compute).
- *    The horizontal barrier links are [barrier_ruche_factor_X_p:0] per row.
+ *    The vertical links are [ruche_factor_Y_p:0] per column in the same way; they
+ *    leave through the vcache rows. The barrier links are [barrier_ruche_factor_X_p:0]
+ *    per row and [barrier_ruche_factor_Y_p:0] per column; the vertical ones leave from
+ *    the compute tiles, past the vcache rows.
  */
 
 
@@ -53,8 +57,12 @@ module bsg_manycore_pod
 
     // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
-    // 1 or more
+    // 0, or 2 or more with ruche_factor_X_p > 0
+    , `BSG_INV_PARAM(ruche_factor_Y_p)
+    // 0 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
+    // 0 without ruche Y; otherwise 2 or more
+    , `BSG_INV_PARAM(barrier_ruche_factor_Y_p)
   
     , `BSG_INV_PARAM(wh_ruche_factor_p)
     , `BSG_INV_PARAM(wh_cid_width_p)
@@ -90,12 +98,16 @@ module bsg_manycore_pod
     , input  [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
     , output [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
 
-    , input  [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
-    , output [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
+    // [0] neighbor, [1..R] ruche
+    , input  [S:N][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
+    , output [S:N][num_tiles_x_p-1:0][ruche_factor_Y_p:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
     // [0] neighbor, [1..B] ruche
     , input  [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_i
     , output [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_o
+
+    , input  [S:N][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_i
+    , output [S:N][num_tiles_x_p-1:0][barrier_ruche_factor_Y_p:0] ver_barrier_link_o
 
     // vcache
     , input  [E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] north_wh_link_sif_i
@@ -120,8 +132,8 @@ module bsg_manycore_pod
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] north_vc_reset_lo;
   wh_link_sif_s [num_subarray_x_p-1:0][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] north_vc_wh_link_sif_li;
   wh_link_sif_s [num_subarray_x_p-1:0][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] north_vc_wh_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] north_vc_ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] north_vc_ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] north_vc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] north_vc_ver_link_sif_lo;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] north_vc_global_x_li;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] north_vc_global_y_li;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] north_vc_global_x_lo;
@@ -140,6 +152,7 @@ module bsg_manycore_pod
       ,.num_tiles_y_p(num_tiles_y_p)
 
       ,.subarray_num_tiles_x_p(subarray_num_tiles_x_lp)
+      ,.ruche_factor_Y_p(ruche_factor_Y_p)
       ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
 
       ,.num_vcache_rows_p(num_vcache_rows_p)
@@ -210,8 +223,8 @@ module bsg_manycore_pod
   // manycore subarray
   bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_li;
   bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] mc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] mc_ver_link_sif_lo;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_li;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] mc_global_y_li;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_lo;
@@ -220,7 +233,7 @@ module bsg_manycore_pod
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] mc_reset_li;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] mc_reset_lo;
 
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_barrier_link_li, mc_ver_barrier_link_lo;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][barrier_ruche_factor_Y_p:0] mc_ver_barrier_link_li, mc_ver_barrier_link_lo;
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][barrier_ruche_factor_X_p:0] mc_hor_barrier_link_li, mc_hor_barrier_link_lo;
   
 
@@ -264,7 +277,9 @@ module bsg_manycore_pod
         ,.addr_width_p(addr_width_p)
         ,.data_width_p(data_width_p)
         ,.ruche_factor_X_p(ruche_factor_X_p)
+        ,.ruche_factor_Y_p(ruche_factor_Y_p)
         ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
+        ,.barrier_ruche_factor_Y_p(barrier_ruche_factor_Y_p)
           `ifndef SYNTHESIS
         ,.hetero_type_vec_p(get_subarray_hetero_type_vec(y, x))
           `endif
@@ -302,8 +317,9 @@ module bsg_manycore_pod
         assign mc_global_y_li[y][x] = north_vc_global_y_lo[x];
         // reset
         assign mc_reset_li[y][x] = north_vc_reset_lo[x];
-        // tieoff ver barrier
-        assign mc_ver_barrier_link_li[y][x][N] = '0;
+        // ver barrier, to the north side of the pod
+        assign ver_barrier_link_o[N][x*subarray_num_tiles_x_lp+:subarray_num_tiles_x_lp] = mc_ver_barrier_link_lo[y][x][N];
+        assign mc_ver_barrier_link_li[y][x][N] = ver_barrier_link_i[N][x*subarray_num_tiles_x_lp+:subarray_num_tiles_x_lp];
       end
   
       // connect ver links to the next row
@@ -323,8 +339,9 @@ module bsg_manycore_pod
     
       // last row
       if (y == num_subarray_y_p-1) begin
-        // tieoff ver barrier
-        assign mc_ver_barrier_link_li[y][x][S] = '0;
+        // ver barrier, to the south side of the pod
+        assign ver_barrier_link_o[S][x*subarray_num_tiles_x_lp+:subarray_num_tiles_x_lp] = mc_ver_barrier_link_lo[y][x][S];
+        assign mc_ver_barrier_link_li[y][x][S] = ver_barrier_link_i[S][x*subarray_num_tiles_x_lp+:subarray_num_tiles_x_lp];
       end
 
       // connect to west
@@ -364,8 +381,8 @@ module bsg_manycore_pod
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] south_vc_reset_li;
   wh_link_sif_s [num_subarray_x_p-1:0][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] south_vc_wh_link_sif_li;
   wh_link_sif_s [num_subarray_x_p-1:0][E:W][num_vcache_rows_p-1:0][wh_ruche_factor_p-1:0] south_vc_wh_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] south_vc_ver_link_sif_li;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] south_vc_ver_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] south_vc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0][ruche_factor_Y_p:0] south_vc_ver_link_sif_lo;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] south_vc_global_x_li;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] south_vc_global_y_li;
   
@@ -382,6 +399,7 @@ module bsg_manycore_pod
       ,.num_tiles_y_p(num_tiles_y_p)
 
       ,.subarray_num_tiles_x_p(subarray_num_tiles_x_lp)
+      ,.ruche_factor_Y_p(ruche_factor_Y_p)
       ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
 
       ,.num_vcache_rows_p(num_vcache_rows_p)
