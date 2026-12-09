@@ -1,12 +1,23 @@
 /**
- *  bsg_manycore_tile_compute_ruche.v
+ *  bsg_manycore_tile_compute.sv
  *
+ *  A compute tile with a 2D mesh router and, when ruche_factor_X_p > 0, half ruche X.
+ *
+ *  Each side has one array of horizontal links, [ruche_factor_X_p:0]:
+ *    [0]     the link to the neighboring tile (router W/E)
+ *    [1]     the ruche link that ends at this tile (router RW/RE)
+ *    [2..R]  ruche links that pass through this tile
+ *  With ruche_factor_X_p == 0 the array is [0:0] and the tile is a 2D mesh tile.
+ *  The horizontal links are row links (bsg_manycore_row_link_sif_s), the vertical
+ *  links bsg_manycore_link_sif_s.
+ *  The horizontal barrier links follow the same layout with barrier_ruche_factor_X_p.
  */
 
 `include "bsg_manycore_defines.svh"
 
-module bsg_manycore_tile_compute_ruche
+module bsg_manycore_tile_compute
   import bsg_noc_pkg::*; // { P=0, W,E,N,S }
+  import bsg_mesh_router_pkg::*; // { RW=5, RE=6 }
   import bsg_manycore_pkg::*;
   #(`BSG_INV_PARAM(dmem_size_p )
     , `BSG_INV_PARAM(vcache_size_p )
@@ -27,15 +38,17 @@ module bsg_manycore_tile_compute_ruche
     , parameter `BSG_INV_PARAM(data_width_p )
     , `BSG_INV_PARAM(addr_width_p )
 
+    // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
+    // 1 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
 
     , `BSG_INV_PARAM(vcache_block_size_in_words_p)
     , `BSG_INV_PARAM(vcache_sets_p)
     , `BSG_INV_PARAM(ipoly_hashing_p)
-  
-    , parameter dims_p = 3
-    , localparam dirs_lp = (dims_p*2)
+
+    , localparam dims_lp = (ruche_factor_X_p > 0) ? 3 : 2
+    , dirs_lp = (dims_lp*2)
     // The topology of the barrier network is matched to the one of manycore links, so that we don't add any additional timing path complexity.
     , parameter barrier_dirs_p=7
     , localparam barrier_lg_dirs_lp=`BSG_SAFE_CLOG2(barrier_dirs_p+1)
@@ -45,31 +58,31 @@ module bsg_manycore_tile_compute_ruche
     , hetero_type_p = 0
     , debug_p = 0
 
-    , localparam link_sif_width_lp =
+    , localparam manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
-    , ruche_x_link_sif_width_lp =
-      `bsg_manycore_ruche_x_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
   )
   (
     input clk_i
     , input reset_i
     , output logic reset_o
 
-    // local links
-    , input  [S:W][link_sif_width_lp-1:0] link_i
-    , output [S:W][link_sif_width_lp-1:0] link_o
+    // vertical links
+    , input  [S:N][manycore_link_sif_width_lp-1:0] ver_link_i
+    , output [S:N][manycore_link_sif_width_lp-1:0] ver_link_o
 
-    // ruche links
-    , input  [ruche_factor_X_p-1:0][E:W][ruche_x_link_sif_width_lp-1:0] ruche_link_i
-    , output [ruche_factor_X_p-1:0][E:W][ruche_x_link_sif_width_lp-1:0] ruche_link_o
+    // horizontal links: [0] neighbor, [1..R] ruche
+    , input  [E:W][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_i
+    , output [E:W][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_o
 
-    // barrier links
-    , input  [S:W] barrier_link_i
-    , output [S:W] barrier_link_o
+    // vertical barrier links
+    , input  [S:N] ver_barrier_link_i
+    , output [S:N] ver_barrier_link_o
 
-    // barrier ruche links
-    , input  [barrier_ruche_factor_X_p-1:0][E:W] barrier_ruche_link_i
-    , output [barrier_ruche_factor_X_p-1:0][E:W] barrier_ruche_link_o
+    // horizontal barrier links: [0] neighbor, [1..B] ruche
+    , input  [E:W][barrier_ruche_factor_X_p:0] hor_barrier_link_i
+    , output [E:W][barrier_ruche_factor_X_p:0] hor_barrier_link_o
 
     // tile coordinates
     , input [x_cord_width_p-1:0] global_x_i
@@ -119,33 +132,42 @@ module bsg_manycore_tile_compute_ruche
   );
 
   assign global_x_o = {pod_x_r, my_x_r};
-  assign global_y_o = (y_cord_width_p)'(({pod_y_r, my_y_r}) + 1);
+  // A one-row pod still reserves two local Y coordinates; the second is unused.
+  // Step by two to reach the south cache (Y=2 to Y=4 here); ordinary rows advance by one.
+  assign global_y_o = (y_cord_width_p)'(({pod_y_r, my_y_r}) + ((num_tiles_y_p == 1) ? 2 : 1));
 
 
   // For vanilla core (hetero type = 0), it uses credit interface for the P ports,
   // which has three-element fifo because the credit returns with one extra cycle delay.
-  localparam fwd_use_credits_lp = (hetero_type_p == 0)
-    ? 7'b0000001
-    : 7'b0000000;
-  localparam int fwd_fifo_els_lp[dirs_lp:0] = (hetero_type_p == 0)
-    ? '{2,2,2,2,2,2,3}
-    : '{2,2,2,2,2,2,2};
-  localparam rev_use_credits_lp = (hetero_type_p == 0)
-    ? 7'b0000001
-    : 7'b0000000;
-  localparam int rev_fifo_els_lp[dirs_lp:0] = (hetero_type_p == 0)
-    ? '{2,2,2,2,2,2,3}
-    : '{2,2,2,2,2,2,2};
-   
- 
+  localparam p_use_credits_lp = (hetero_type_p == 0);
+  localparam p_fifo_els_lp = (hetero_type_p == 0) ? 3 : 2;
+
+  localparam fwd_use_credits_lp = (dirs_lp+1)'(p_use_credits_lp);
+  localparam rev_use_credits_lp = (dirs_lp+1)'(p_use_credits_lp);
+
+  typedef int fifo_els_t [dirs_lp:0];
+  function automatic fifo_els_t fifo_els_f();
+    fifo_els_t els;
+    for (int i = 0; i <= dirs_lp; i++) begin
+      els[i] = (i == P) ? p_fifo_els_lp : 2;
+    end
+    return els;
+  endfunction
+  localparam fifo_els_t fwd_fifo_els_lp = fifo_els_f();
+  localparam fifo_els_t rev_fifo_els_lp = fifo_els_f();
+
+
   // Instantiate router and the socket.
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  bsg_manycore_link_sif_s proc_link_sif_li, proc_link_sif_lo; 
-  bsg_manycore_link_sif_s [dirs_lp-1:0] links_sif_li, links_sif_lo;
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_link_sif_s proc_link_sif_li, proc_link_sif_lo;
+  // router row links {re,rw,e,w} (just {e,w} for a 2D mesh) and column links {s,n}
+  bsg_manycore_row_link_sif_s [dirs_lp-3:0] row_links_sif_li, row_links_sif_lo;
+  bsg_manycore_link_sif_s [S:N] col_links_sif_li, col_links_sif_lo;
 
   bsg_manycore_mesh_node #(
     .stub_p(stub_p)
-    ,.dims_p(dims_p)
+    ,.dims_p(dims_lp)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
     ,.data_width_p(data_width_p)
@@ -160,8 +182,10 @@ module bsg_manycore_tile_compute_ruche
   ) rtr (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
-    ,.links_sif_i(links_sif_li)
-    ,.links_sif_o(links_sif_lo)
+    ,.row_links_sif_i(row_links_sif_li)
+    ,.row_links_sif_o(row_links_sif_lo)
+    ,.col_links_sif_i(col_links_sif_li)
+    ,.col_links_sif_o(col_links_sif_lo)
     ,.proc_link_sif_i(proc_link_sif_li)
     ,.proc_link_sif_o(proc_link_sif_lo)
     ,.global_x_i({pod_x_r, my_x_r})
@@ -202,8 +226,8 @@ module bsg_manycore_tile_compute_ruche
     ,.num_tiles_y_p(num_tiles_y_p)
     ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
     ,.vcache_sets_p(vcache_sets_p)
-    ,.fwd_fifo_els_p(fwd_fifo_els_lp[0])
-    ,.rev_fifo_els_p(rev_fifo_els_lp[0])
+    ,.fwd_fifo_els_p(fwd_fifo_els_lp[P])
+    ,.rev_fifo_els_p(rev_fifo_els_lp[P])
     ,.barrier_dirs_p(barrier_dirs_p)
     ,.ipoly_hashing_p(ipoly_hashing_p)
     ,.debug_p(debug_p)
@@ -233,69 +257,59 @@ module bsg_manycore_tile_compute_ruche
   );
 
 
-  // connect local link
-  assign links_sif_li[3:0] = link_i;
-  assign link_o = links_sif_lo[3:0];
-
-  
-  // connect ruche link
-  `declare_bsg_manycore_ruche_x_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  bsg_manycore_ruche_x_link_sif_s [ruche_factor_X_p-1:0][E:W] ruche_link_li, ruche_link_lo;
-  assign ruche_link_li = ruche_link_i;
-  assign ruche_link_o = ruche_link_lo;
+  // connect vertical links
+  assign col_links_sif_li = ver_link_i;
+  assign ver_link_o = col_links_sif_lo;
 
 
-  // For incoming fwd, inject my_y_i as src_y.
-  // For incoming rev, inject my_y_i as dest_y.
-  assign links_sif_li[5].fwd =
-    `bsg_manycore_ruche_x_link_fwd_inject_src_y(x_cord_width_p,y_cord_width_p,ruche_link_li[0][E].fwd,{pod_y_r, my_y_r});
-  assign links_sif_li[5].rev =
-    `bsg_manycore_ruche_x_link_rev_inject_dest_y(x_cord_width_p,y_cord_width_p,ruche_link_li[0][E].rev,{pod_y_r, my_y_r});
-  assign links_sif_li[4].fwd =
-    `bsg_manycore_ruche_x_link_fwd_inject_src_y(x_cord_width_p,y_cord_width_p,ruche_link_li[0][W].fwd,{pod_y_r, my_y_r});
-  assign links_sif_li[4].rev =
-    `bsg_manycore_ruche_x_link_rev_inject_dest_y(x_cord_width_p,y_cord_width_p,ruche_link_li[0][W].rev,{pod_y_r, my_y_r});
-
-
-  // For outgoing fwd, filter out src_y.
-  // For outgoing rev, filter out dest_y.
-  assign ruche_link_lo[0][E].fwd =
-    `bsg_manycore_link_sif_fwd_filter_src_y(x_cord_width_p,y_cord_width_p,links_sif_lo[5].fwd);
-  assign ruche_link_lo[0][E].rev =
-    `bsg_manycore_link_sif_rev_filter_dest_y(x_cord_width_p,y_cord_width_p,links_sif_lo[5].rev);
-  assign ruche_link_lo[0][W].fwd =
-    `bsg_manycore_link_sif_fwd_filter_src_y(x_cord_width_p,y_cord_width_p,links_sif_lo[4].fwd);
-  assign ruche_link_lo[0][W].rev =
-    `bsg_manycore_link_sif_rev_filter_dest_y(x_cord_width_p,y_cord_width_p,links_sif_lo[4].rev);
-
-
-  // Connect feedthrough ruche links.
-  for (genvar i = 1; i < ruche_factor_X_p; i++) begin
-    assign ruche_link_lo[i][E] = ruche_link_li[i][W];
-    assign ruche_link_lo[i][W] = ruche_link_li[i][E];
+  // connect horizontal links that end at the router: [0] to W/E, [1] to RW/RE
+  for (genvar d = W; d <= E; d++) begin: hl
+    for (genvar c = 0; c <= `BSG_MIN(ruche_factor_X_p, 1); c++) begin: hc
+      // router row link: W, E, RW, RE
+      localparam port_lp = (d - W) + (2 * c);
+      assign row_links_sif_li[port_lp] = hor_link_i[d][c];
+      assign hor_link_o[d][c] = row_links_sif_lo[port_lp];
+    end
   end
+
+  // ruche links that pass through
+  for (genvar c = 2; c <= ruche_factor_X_p; c++) begin: hf
+    assign hor_link_o[E][c] = hor_link_i[W][c];
+    assign hor_link_o[W][c] = hor_link_i[E][c];
+  end
+
 
   // connect barrier links
-  assign barr_data_li[4:1] = barrier_link_i;
-  assign barrier_link_o = barr_data_lo[4:1];
-  assign barr_data_li[5] = barrier_ruche_link_i[0][W];
-  assign barr_data_li[6] = barrier_ruche_link_i[0][E];
-  assign barrier_ruche_link_o[0][W] = barr_data_lo[5];
-  assign barrier_ruche_link_o[0][E] = barr_data_lo[6];
-  
-  for (genvar i = 1; i < barrier_ruche_factor_X_p; i++) begin
-    assign barrier_ruche_link_o[i][W] = barrier_ruche_link_i[i][E];
-    assign barrier_ruche_link_o[i][E] = barrier_ruche_link_i[i][W];
+  assign barr_data_li[W] = hor_barrier_link_i[W][0];
+  assign barr_data_li[E] = hor_barrier_link_i[E][0];
+  assign barr_data_li[N] = ver_barrier_link_i[N];
+  assign barr_data_li[S] = ver_barrier_link_i[S];
+  assign barr_data_li[RW] = hor_barrier_link_i[W][1];
+  assign barr_data_li[RE] = hor_barrier_link_i[E][1];
+
+  assign hor_barrier_link_o[W][0] = barr_data_lo[W];
+  assign hor_barrier_link_o[E][0] = barr_data_lo[E];
+  assign ver_barrier_link_o[N] = barr_data_lo[N];
+  assign ver_barrier_link_o[S] = barr_data_lo[S];
+  assign hor_barrier_link_o[W][1] = barr_data_lo[RW];
+  assign hor_barrier_link_o[E][1] = barr_data_lo[RE];
+
+  for (genvar c = 2; c <= barrier_ruche_factor_X_p; c++) begin: bf
+    assign hor_barrier_link_o[W][c] = hor_barrier_link_i[E][c];
+    assign hor_barrier_link_o[E][c] = hor_barrier_link_i[W][c];
   end
+
 
   // synopsys translate_off
   initial begin
-    assert(ruche_factor_X_p >= 2) else $error("ruche_factor_X_p must be greater or equal to 2.");
-    assert(barrier_ruche_factor_X_p >= 2) else $error("barrier_ruche_factor_X_p must be greater or equal to 2.");
+    assert((ruche_factor_X_p == 0) || (ruche_factor_X_p >= 2))
+      else $error("ruche_factor_X_p must be 0 (2D mesh) or at least 2.");
+    assert(barrier_ruche_factor_X_p >= 1)
+      else $error("barrier_ruche_factor_X_p must be at least 1.");
   end
   // synopsys translate_on
 
 
 endmodule
 
-`BSG_ABSTRACT_MODULE(bsg_manycore_tile_compute_ruche)
+`BSG_ABSTRACT_MODULE(bsg_manycore_tile_compute)

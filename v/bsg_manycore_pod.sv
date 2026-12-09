@@ -1,13 +1,17 @@
 /**
- *    bsg_manycore_pod_mesh.v
+ *    bsg_manycore_pod.sv
  *
- *    manycore pod with 2-D mesh network
+ *    manycore pod: a 2D mesh with, when ruche_factor_X_p > 0, half ruche X.
+ *
+ *    The horizontal links on each side are [ruche_factor_X_p:0] per row: [0] is the
+ *    neighbor link and [1..R] are the ruche links (see bsg_manycore_tile_compute).
+ *    The horizontal barrier links are [barrier_ruche_factor_X_p:0] per row.
  */
 
 
 `include "bsg_manycore_defines.svh"
 
-module bsg_manycore_pod_mesh
+module bsg_manycore_pod
   import bsg_noc_pkg::*;
   import bsg_manycore_pkg::*;
   #(// number of tiles in a pod
@@ -20,12 +24,13 @@ module bsg_manycore_pod_mesh
     , `BSG_INV_PARAM(addr_width_p)
     , `BSG_INV_PARAM(data_width_p)
 
-    // This determines how to divide the pod into smaller hierarchical mid-level blocks.
+    // This determines how to divide the pod into smaller hierarchical blocks.
     , `BSG_INV_PARAM(num_subarray_x_p)
     , `BSG_INV_PARAM(num_subarray_y_p)
-    // number of tiles in a subarray
+    // Number of tiles in a subarray
     , localparam subarray_num_tiles_x_lp = (num_tiles_x_p/num_subarray_x_p)
     , subarray_num_tiles_y_lp = (num_tiles_y_p/num_subarray_y_p)
+    
     // coordinate width within a pod
     , x_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_x_p)
     , y_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_y_p)
@@ -35,48 +40,61 @@ module bsg_manycore_pod_mesh
     , `BSG_INV_PARAM(icache_tag_width_p)
     , `BSG_INV_PARAM(icache_block_size_in_words_p)
 
-    , `BSG_INV_PARAM(vcache_addr_width_p)
-    , `BSG_INV_PARAM(vcache_data_width_p)
+    , `BSG_INV_PARAM(vcache_addr_width_p) 
+    , `BSG_INV_PARAM(vcache_data_width_p) 
     , `BSG_INV_PARAM(vcache_ways_p)
     , `BSG_INV_PARAM(vcache_sets_p)
     , `BSG_INV_PARAM(vcache_block_size_in_words_p)
     , `BSG_INV_PARAM(vcache_size_p)
     , `BSG_INV_PARAM(vcache_dma_data_width_p)
     , `BSG_INV_PARAM(vcache_word_tracking_p)
-    , `BSG_INV_PARAM(ipoly_hashing_p) 
+    , `BSG_INV_PARAM(ipoly_hashing_p)
 
+    // 0 for a 2D mesh; otherwise 2 or more
+    , `BSG_INV_PARAM(ruche_factor_X_p)
+    // 1 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
-
+  
     , `BSG_INV_PARAM(wh_ruche_factor_p)
     , `BSG_INV_PARAM(wh_cid_width_p)
     , `BSG_INV_PARAM(wh_flit_width_p)
     , `BSG_INV_PARAM(wh_cord_width_p)
     , `BSG_INV_PARAM(wh_len_width_p)
+    
+    // number of clock ports on vcache/tile subarray
+    , num_clk_ports_p=1
 
     , localparam manycore_link_sif_width_lp =
       `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
-    , wh_link_sif_width_lp =
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+
+    , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
+
+    // This is used to define heterogeneous arrays. Each index defines
+    // the type of an X/Y coordinate in the array. This is a vector of
+    // num_tiles_x_p*num_tiles_y_p ints; type "0" is the
+    // default. See bsg_manycore_hetero_socket.v for more types.
     `ifndef SYNTHESIS
     , parameter int hetero_type_vec_p [0:(num_tiles_y_p*num_tiles_x_p) - 1]  = '{default:0}
     `endif
   )
   (
-    // manycore
+    // manycore 
     input clk_i
     , input [num_tiles_x_p-1:0] reset_i
 
-    , input  [E:W][num_tiles_y_p-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][num_tiles_y_p-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
+    // [0] neighbor, [1..R] ruche
+    , input  [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][num_tiles_y_p-1:0][ruche_factor_X_p:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
 
     , input  [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_i
     , output [S:N][num_tiles_x_p-1:0][manycore_link_sif_width_lp-1:0] ver_link_sif_o
 
-    , input  [E:W][num_tiles_y_p-1:0] hor_barrier_link_i
-    , output [E:W][num_tiles_y_p-1:0] hor_barrier_link_o
-
-    , input  [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p-1:0] barrier_ruche_link_i
-    , output [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p-1:0] barrier_ruche_link_o
+    // [0] neighbor, [1..B] ruche
+    , input  [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_i
+    , output [E:W][num_tiles_y_p-1:0][barrier_ruche_factor_X_p:0] hor_barrier_link_o
 
     // vcache
     , input  [E:W][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] north_wh_link_sif_i
@@ -85,20 +103,28 @@ module bsg_manycore_pod_mesh
     , input  [E:W][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] south_wh_link_sif_i
     , output [E:W][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] south_wh_link_sif_o
 
+
     // pod cord (should be all same value for all columns)
     , input [num_tiles_x_p-1:0][x_cord_width_p-1:0] global_x_i
     , input [num_tiles_x_p-1:0][y_cord_width_p-1:0] global_y_i
   );
 
+
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
+
 
   // vcache row (north)
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] north_vc_reset_lo;
-  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] north_vc_wh_link_sif_li, north_vc_wh_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] north_vc_ver_link_sif_li, north_vc_ver_link_sif_lo;
-  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] north_vc_global_x_li, north_vc_global_x_lo;
-  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] north_vc_global_y_li, north_vc_global_y_lo;
+  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] north_vc_wh_link_sif_li;
+  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] north_vc_wh_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] north_vc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] north_vc_ver_link_sif_lo;
+  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] north_vc_global_x_li;
+  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] north_vc_global_y_li;
+  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] north_vc_global_x_lo;
+  logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] north_vc_global_y_lo;
 
   for (genvar x = 0; x < num_subarray_x_p; x++) begin: north_vc_x
     bsg_manycore_tile_vcache_array #(
@@ -128,15 +154,17 @@ module bsg_manycore_pod_mesh
       ,.wh_flit_width_p(wh_flit_width_p)
       ,.wh_len_width_p(wh_len_width_p)
       ,.wh_cord_width_p(wh_cord_width_p)
+
+      ,.num_clk_ports_p(num_clk_ports_p)
     ) north_vc_row (
-      .clk_i(clk_i)
+      .clk_i({num_clk_ports_p{clk_i}})
 
       ,.reset_i(reset_i[(subarray_num_tiles_x_lp*x)+:subarray_num_tiles_x_lp])
       ,.reset_o(north_vc_reset_lo[x])
 
       ,.wh_link_sif_i(north_vc_wh_link_sif_li[x])
       ,.wh_link_sif_o(north_vc_wh_link_sif_lo[x])
-
+    
       ,.ver_link_sif_i(north_vc_ver_link_sif_li[x])
       ,.ver_link_sif_o(north_vc_ver_link_sif_lo[x])
 
@@ -145,6 +173,7 @@ module bsg_manycore_pod_mesh
       ,.global_x_o(north_vc_global_x_lo[x])
       ,.global_y_o(north_vc_global_y_lo[x])
     );
+
 
     // connect coordinates
     assign north_vc_global_x_li[x] = global_x_i[x*subarray_num_tiles_x_lp+:subarray_num_tiles_x_lp];
@@ -171,21 +200,27 @@ module bsg_manycore_pod_mesh
       assign north_vc_wh_link_sif_li[x+1][W] = north_vc_wh_link_sif_lo[x][E];
       assign north_vc_wh_link_sif_li[x][E] = north_vc_wh_link_sif_lo[x+1][W];
     end
+
   end
 
 
-  // manycore subarray
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0] mc_hor_link_sif_li, mc_hor_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_li, mc_ver_link_sif_lo;
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_li, mc_global_x_lo;
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] mc_global_y_li, mc_global_y_lo;
 
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] mc_reset_li, mc_reset_lo;
+  // manycore subarray
+  bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_li;
+  bsg_manycore_row_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][ruche_factor_X_p:0] mc_hor_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_link_sif_lo;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_li;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] mc_global_y_li;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] mc_global_x_lo;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] mc_global_y_lo;
+
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] mc_reset_li;
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] mc_reset_lo;
 
   logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] mc_ver_barrier_link_li, mc_ver_barrier_link_lo;
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0] mc_hor_barrier_link_li, mc_hor_barrier_link_lo;
-  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][barrier_ruche_factor_X_p-1:0] mc_barrier_ruche_link_li, mc_barrier_ruche_link_lo;
-
+  logic [num_subarray_y_p-1:0][num_subarray_x_p-1:0][E:W][subarray_num_tiles_y_lp-1:0][barrier_ruche_factor_X_p:0] mc_hor_barrier_link_li, mc_hor_barrier_link_lo;
+  
 
   // Split the hetero_type_vec_p array into sub-arrays.
   `ifndef SYNTHESIS
@@ -201,11 +236,9 @@ module bsg_manycore_pod_mesh
   endfunction
   `endif
 
-
-
   for (genvar y = 0; y < num_subarray_y_p; y++) begin: mc_y
     for (genvar x = 0; x < num_subarray_x_p; x++) begin: mc_x
-      bsg_manycore_tile_compute_array_mesh #(
+      bsg_manycore_tile_compute_array #(
         .dmem_size_p(dmem_size_p)
         ,.icache_entries_p(icache_entries_p)
         ,.icache_tag_width_p(icache_tag_width_p)
@@ -213,13 +246,13 @@ module bsg_manycore_pod_mesh
         ,.vcache_size_p(vcache_size_p)
         ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
         ,.vcache_sets_p(vcache_sets_p)
-        ,.ipoly_hashing_p(ipoly_hashing_p)      
         ,.num_tiles_x_p(num_tiles_x_p)
         ,.num_tiles_y_p(num_tiles_y_p)
 
         ,.subarray_num_tiles_x_p(subarray_num_tiles_x_lp)
         ,.subarray_num_tiles_y_p(subarray_num_tiles_y_lp)
         ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+        ,.ipoly_hashing_p(ipoly_hashing_p)
 
         ,.pod_x_cord_width_p(pod_x_cord_width_p)
         ,.pod_y_cord_width_p(pod_y_cord_width_p)
@@ -227,12 +260,14 @@ module bsg_manycore_pod_mesh
         ,.y_cord_width_p(y_cord_width_p)
         ,.addr_width_p(addr_width_p)
         ,.data_width_p(data_width_p)
+        ,.ruche_factor_X_p(ruche_factor_X_p)
         ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
           `ifndef SYNTHESIS
         ,.hetero_type_vec_p(get_subarray_hetero_type_vec(y, x))
           `endif
+        ,.num_clk_ports_p(num_clk_ports_p)
       ) mc (
-        .clk_i(clk_i)
+        .clk_i({num_clk_ports_p{clk_i}})
 
         ,.reset_i(mc_reset_li[y][x])
         ,.reset_o(mc_reset_lo[y][x])
@@ -247,8 +282,6 @@ module bsg_manycore_pod_mesh
         ,.ver_barrier_link_o(mc_ver_barrier_link_lo[y][x])
         ,.hor_barrier_link_i(mc_hor_barrier_link_li[y][x])
         ,.hor_barrier_link_o(mc_hor_barrier_link_lo[y][x])
-        ,.barrier_ruche_link_i(mc_barrier_ruche_link_li[y][x])
-        ,.barrier_ruche_link_o(mc_barrier_ruche_link_lo[y][x])
 
         ,.global_x_i(mc_global_x_li[y][x])
         ,.global_y_i(mc_global_y_li[y][x])
@@ -299,9 +332,6 @@ module bsg_manycore_pod_mesh
         // hor barrier
         assign hor_barrier_link_o[W][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp] = mc_hor_barrier_link_lo[y][x][W];
         assign mc_hor_barrier_link_li[y][x][W] = hor_barrier_link_i[W][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp];
-        // barrier ruche
-        assign barrier_ruche_link_o[W][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp] = mc_barrier_ruche_link_lo[y][x][W];
-        assign mc_barrier_ruche_link_li[y][x][W] = barrier_ruche_link_i[W][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp];
       end
 
       // connect hor links to the next col
@@ -312,9 +342,6 @@ module bsg_manycore_pod_mesh
         // hor barrier
         assign mc_hor_barrier_link_li[y][x+1][W] = mc_hor_barrier_link_lo[y][x][E];
         assign mc_hor_barrier_link_li[y][x][E] = mc_hor_barrier_link_lo[y][x+1][W];
-        // barrier ruche
-        assign mc_barrier_ruche_link_li[y][x+1][W] = mc_barrier_ruche_link_lo[y][x][E];
-        assign mc_barrier_ruche_link_li[y][x][E] = mc_barrier_ruche_link_lo[y][x+1][W];
       end
 
       // connect to east
@@ -325,19 +352,17 @@ module bsg_manycore_pod_mesh
         // hor barrier
         assign hor_barrier_link_o[E][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp] = mc_hor_barrier_link_lo[y][x][E];
         assign mc_hor_barrier_link_li[y][x][E] = hor_barrier_link_i[E][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp];
-        // barrier ruche
-        assign barrier_ruche_link_o[E][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp] = mc_barrier_ruche_link_lo[y][x][E];
-        assign mc_barrier_ruche_link_li[y][x][E] = barrier_ruche_link_i[E][y*subarray_num_tiles_y_lp+:subarray_num_tiles_y_lp];
       end
 
     end
   end
 
-
   // vcache row (south)
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0] south_vc_reset_li;
-  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] south_vc_wh_link_sif_li, south_vc_wh_link_sif_lo;
-  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] south_vc_ver_link_sif_li, south_vc_ver_link_sif_lo;
+  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] south_vc_wh_link_sif_li;
+  wh_link_sif_s [num_subarray_x_p-1:0][E:W][wh_ruche_factor_p-1:0] south_vc_wh_link_sif_lo;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] south_vc_ver_link_sif_li;
+  bsg_manycore_link_sif_s [num_subarray_x_p-1:0][S:N][subarray_num_tiles_x_lp-1:0] south_vc_ver_link_sif_lo;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][x_cord_width_p-1:0] south_vc_global_x_li;
   logic [num_subarray_x_p-1:0][subarray_num_tiles_x_lp-1:0][y_cord_width_p-1:0] south_vc_global_y_li;
   
@@ -369,8 +394,10 @@ module bsg_manycore_pod_mesh
       ,.wh_flit_width_p(wh_flit_width_p)
       ,.wh_len_width_p(wh_len_width_p)
       ,.wh_cord_width_p(wh_cord_width_p)
+
+      ,.num_clk_ports_p(num_clk_ports_p)
     ) south_vc_row (
-      .clk_i(clk_i)
+      .clk_i({num_clk_ports_p{clk_i}})
       ,.reset_i(south_vc_reset_li[x])
       ,.reset_o()
     
@@ -422,8 +449,6 @@ module bsg_manycore_pod_mesh
   end
 
 
-
-
 endmodule
 
-`BSG_ABSTRACT_MODULE(bsg_manycore_pod_mesh)
+`BSG_ABSTRACT_MODULE(bsg_manycore_pod)

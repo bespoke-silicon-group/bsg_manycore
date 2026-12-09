@@ -68,7 +68,8 @@ module bsg_manycore_link_async_to_wormhole
   `declare_bsg_manycore_packet_s  (addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   
   // Manycore packet width
-  localparam manycore_fwd_packet_width_lp = $bits(bsg_manycore_packet_s);
+  // the fwd data of a link (bsg_manycore_defines.svh)
+  localparam manycore_fwd_packet_width_lp = `bsg_manycore_link_fwd_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   localparam manycore_rev_packet_width_lp = $bits(bsg_manycore_return_packet_s);
   
   // Cast of manycore link packets

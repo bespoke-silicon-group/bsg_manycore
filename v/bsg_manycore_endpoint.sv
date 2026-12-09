@@ -24,6 +24,11 @@ module bsg_manycore_endpoint
     input clk_i
     , input reset_i
 
+    // this endpoint's coordinates: x is the x_cord of every request it receives,
+    // which the link leaves out; y is checked against the requests (simulation only)
+    , input [x_cord_width_p-1:0] global_x_i
+    , input [y_cord_width_p-1:0] global_y_i
+
     // mesh network
     , input  [bsg_manycore_link_sif_width_lp-1:0] link_sif_i
     , output [bsg_manycore_link_sif_width_lp-1:0] link_sif_o
@@ -58,6 +63,14 @@ module bsg_manycore_endpoint
   assign link_sif_in = link_sif_i;
   assign link_sif_o = link_sif_out;
 
+  // The endpoint must be connected to a router's P port (bsg_manycore_defines.svh).
+  // The link from the router is a column link: an incoming request has no
+  // x_cord, and the endpoint puts its own x back, as the request is in its
+  // column. The link to the router is a row link: an outgoing request leaves
+  // out src_y_cord, and the router puts its own y back.
+  wire [packet_width_lp-1:0] packet_li =
+    `bsg_manycore_col_link_fwd_unpack(link_sif_in.fwd.data, global_x_i, x_cord_width_p, y_cord_width_p);
+
    // ----------------------------------------------------------------------------------------
    // Handle incoming request packets
    // ----------------------------------------------------------------------------------------
@@ -73,7 +86,7 @@ module bsg_manycore_endpoint
       ,.reset_i(reset_i)
 
       ,.v_i           (link_sif_in.fwd.v)
-      ,.data_i        (link_sif_in.fwd.data)
+      ,.data_i        (packet_li)
       ,.ready_param_o (link_sif_out.fwd.ready_and_rev)
 
 
@@ -93,7 +106,7 @@ module bsg_manycore_endpoint
    // Handle outgoing request packets
    // ----------------------------------------------------------------------------------------
    assign link_sif_out.fwd.v     = packet_v_i;
-   assign link_sif_out.fwd.data  = packet_i;
+   assign link_sif_out.fwd.data  = `bsg_manycore_row_link_fwd_pack(packet_i, x_cord_width_p, y_cord_width_p);
    assign packet_credit_or_ready_o         = link_sif_in.fwd.ready_and_rev;
 
    // ----------------------------------------------------------------------------------------
@@ -128,11 +141,35 @@ module bsg_manycore_endpoint
 
   // synopsys translate_off
 
+  initial begin
+    assert (x_cord_width_p == y_cord_width_p)
+      else $error("[BSG_ERROR] Manycore links need x_cord_width_p == y_cord_width_p (%0d != %0d).",
+        x_cord_width_p, y_cord_width_p);
+  end
+
+  // A request reaches this endpoint only in its row. An outgoing request leaves
+  // out src_y_cord, and the router puts its own y, which is this endpoint's,
+  // in its place, so a different src_y_cord would be lost.
+  `declare_bsg_manycore_packet_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_packet_s packet_in_check, packet_out_check;
+  assign packet_in_check = packet_li;
+  assign packet_out_check = packet_i;
+
   always_ff @ (negedge clk_i) begin
 
     if (~reset_i & ~returned_fifo_ready)
       assert(return_packet_yumi_i) else
         $error("[BSG_ERROR] return fifo has to be dequeued, when it's full.");
+
+    if (~reset_i & link_sif_in.fwd.v)
+      assert(packet_in_check.y_cord == global_y_i) else
+        $error("[BSG_ERROR] %m: a request for y=%0d arrived at an endpoint at y=%0d.",
+          packet_in_check.y_cord, global_y_i);
+
+    if (~reset_i & packet_v_i)
+      assert(packet_out_check.src_y_cord == global_y_i) else
+        $error("[BSG_ERROR] %m: an outgoing request has src_y_cord=%0d, which the link replaces with the endpoint's y=%0d.",
+          packet_out_check.src_y_cord, global_y_i);
 
   end
 

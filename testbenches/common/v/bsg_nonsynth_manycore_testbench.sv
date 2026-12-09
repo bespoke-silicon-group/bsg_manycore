@@ -154,19 +154,22 @@ module bsg_nonsynth_manycore_testbench
 
   // instantiate manycore
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  `declare_bsg_manycore_ruche_x_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
   bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_li;
   bsg_manycore_link_sif_s [S:N][(num_pods_x_p*num_tiles_x_p)-1:0] ver_link_sif_lo;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0] wh_link_sif_lo;
-  bsg_manycore_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0] hor_link_sif_li;
-  bsg_manycore_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0] hor_link_sif_lo;
-  bsg_manycore_ruche_x_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0] ruche_link_li;
-  bsg_manycore_ruche_x_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0] ruche_link_lo;
+  // horizontal links on each side: [0] neighbor, [1] ruche
+  localparam edge_links_lp = (ruche_factor_X_p > 0) ? 2 : 1;
+  bsg_manycore_row_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
+  bsg_manycore_row_link_sif_s [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
 
-  if (bsg_manycore_network_cfg_p == e_network_half_ruche_x) begin: fi1
-    bsg_manycore_pod_ruche_array #(
+  // e_network_mesh is ruche_factor_X_p == 0; e_network_half_ruche_x is ruche_factor_X_p > 0.
+  // The block is named fi1 because binds and scripts name instances under fi1.DUT.
+  if ((bsg_manycore_network_cfg_p == e_network_mesh) == (ruche_factor_X_p == 0)
+      && ((bsg_manycore_network_cfg_p == e_network_mesh) || (bsg_manycore_network_cfg_p == e_network_half_ruche_x))) begin: fi1
+    bsg_manycore_pod_array #(
       .num_tiles_x_p(num_tiles_x_p)
       ,.num_tiles_y_p(num_tiles_y_p)
       ,.pod_x_cord_width_p(pod_x_cord_width_p)
@@ -218,70 +221,13 @@ module bsg_nonsynth_manycore_testbench
       ,.hor_link_sif_i(hor_link_sif_li)
       ,.hor_link_sif_o(hor_link_sif_lo)
 
-      ,.ruche_link_i(ruche_link_li)
-      ,.ruche_link_o(ruche_link_lo)
-
-      ,.pod_tags_i(pod_tags_lo) 
-    );
-  end
-  else if (bsg_manycore_network_cfg_p == e_network_mesh) begin: fi1
-    bsg_manycore_pod_mesh_array #(
-      .num_tiles_x_p(num_tiles_x_p)
-      ,.num_tiles_y_p(num_tiles_y_p)
-      ,.pod_x_cord_width_p(pod_x_cord_width_p)
-      ,.pod_y_cord_width_p(pod_y_cord_width_p)
-      ,.x_cord_width_p(x_cord_width_p)
-      ,.y_cord_width_p(y_cord_width_p)
-      ,.addr_width_p(addr_width_p)
-      ,.data_width_p(data_width_p)
-      ,.barrier_ruche_factor_X_p(barrier_ruche_factor_X_p)
-      ,.num_subarray_x_p(num_subarray_x_p)
-      ,.num_subarray_y_p(num_subarray_y_p)
-
-      ,.dmem_size_p(dmem_size_p)
-      ,.icache_entries_p(icache_entries_p)
-      ,.icache_tag_width_p(icache_tag_width_p)
-      ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
-
-      ,.vcache_addr_width_p(vcache_addr_width_p)
-      ,.vcache_data_width_p(vcache_data_width_p)
-      ,.vcache_ways_p(vcache_ways_p)
-      ,.vcache_sets_p(vcache_sets_p)
-      ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
-      ,.vcache_size_p(vcache_size_p)
-      ,.vcache_dma_data_width_p(vcache_dma_data_width_p)
-      ,.vcache_word_tracking_p(vcache_word_tracking_p)
-      ,.ipoly_hashing_p(ipoly_hashing_p)
-
-      ,.wh_ruche_factor_p(wh_ruche_factor_p)
-      ,.wh_cid_width_p(wh_cid_width_p)
-      ,.wh_flit_width_p(wh_flit_width_p)
-      ,.wh_cord_width_p(wh_cord_width_p)
-      ,.wh_len_width_p(wh_len_width_p)
-
-      ,.num_pods_y_p(num_pods_y_p)
-      ,.num_pods_x_p(num_pods_x_p)
-
-      ,.reset_depth_p(reset_depth_p)
-      ,.hetero_type_vec_p(hetero_type_vec_p)
-    ) DUT (
-      .clk_i(clk_i)
-
-      ,.ver_link_sif_i(ver_link_sif_li)
-      ,.ver_link_sif_o(ver_link_sif_lo)
-
-      ,.wh_link_sif_i(wh_link_sif_li)
-      ,.wh_link_sif_o(wh_link_sif_lo)
-
-      ,.hor_link_sif_i(hor_link_sif_li)
-      ,.hor_link_sif_o(hor_link_sif_lo)
-
       ,.pod_tags_i(pod_tags_lo) 
     );
   end
   else begin
     initial begin
-      $error("Invalid bsg_manycore_network_cfg_p.");
+      $fatal(1, "Invalid bsg_manycore_network_cfg_p %s for ruche_factor_X_p=%0d: use e_network_mesh for 0 and e_network_half_ruche_x otherwise.",
+        bsg_manycore_network_cfg_p.name(), ruche_factor_X_p);
     end
   end
 
@@ -309,10 +255,17 @@ module bsg_nonsynth_manycore_testbench
   // IO ROUTER
   localparam rev_use_credits_lp = 5'b00001;
   localparam int rev_fifo_els_lp[4:0] = '{2,2,2,2,3};
-  bsg_manycore_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0][S:P] io_link_sif_li;
-  bsg_manycore_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0][S:P] io_link_sif_lo;
+  bsg_manycore_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0] io_proc_link_sif_li, io_proc_link_sif_lo;
+  bsg_manycore_row_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0][E:W] io_row_link_sif_li, io_row_link_sif_lo;
+  bsg_manycore_link_sif_s [(num_pods_x_p*num_tiles_x_p)-1:0][S:N] io_col_link_sif_li, io_col_link_sif_lo;
 
   for (genvar x = 0; x < num_pods_x_p*num_tiles_x_p; x++) begin: io_rtr_x
+    // The first pod starts at 2^local_X_bits; SAFE_CLOG2 reserves one bit even for X=1.
+    // Add the column index to that origin, placing the single-column I/O router at X=2.
+    // Multiple pods across X are unsupported when each pod is only one tile wide.
+    // They require I/O X coordinates 2,4,..., but this formula produces 2,3,... .
+    wire [x_cord_width_p-1:0] io_x = x_cord_width_p'((1 << `BSG_SAFE_CLOG2(num_tiles_x_p))+x);
+
     bsg_manycore_mesh_node #(
       .x_cord_width_p(x_cord_width_p)
       ,.y_cord_width_p(y_cord_width_p)
@@ -325,36 +278,35 @@ module bsg_nonsynth_manycore_testbench
       .clk_i(clk_i)
       ,.reset_i(reset_r)
 
-      ,.links_sif_i(io_link_sif_li[x][S:W])
-      ,.links_sif_o(io_link_sif_lo[x][S:W])
+      ,.row_links_sif_i(io_row_link_sif_li[x])
+      ,.row_links_sif_o(io_row_link_sif_lo[x])
+      ,.col_links_sif_i(io_col_link_sif_li[x])
+      ,.col_links_sif_o(io_col_link_sif_lo[x])
 
-      ,.proc_link_sif_i(io_link_sif_li[x][P])
-      ,.proc_link_sif_o(io_link_sif_lo[x][P])
+      ,.proc_link_sif_i(io_proc_link_sif_li[x])
+      ,.proc_link_sif_o(io_proc_link_sif_lo[x])
 
-      // The first pod starts at 2^local_X_bits; SAFE_CLOG2 reserves one bit even for X=1.
-      // Add the column index to that origin, placing the single-column I/O router at X=2.
-      // Multiple pods across X are unsupported when each pod is only one tile wide.
-      // They require I/O X coordinates 2,4,..., but this formula produces 2,3,... .
-      ,.global_x_i(x_cord_width_p'((1 << `BSG_SAFE_CLOG2(num_tiles_x_p))+x))
+      ,.global_x_i(io_x)
       ,.global_y_i(y_cord_width_p'(0))
     );
 
-    // connect to pod array
-    assign ver_link_sif_li[N][x] = io_link_sif_lo[x][S];
-    assign io_link_sif_li[x][S] = ver_link_sif_lo[N][x];
+    // connect to pod array; the north link is stubbed
+    assign ver_link_sif_li[N][x] = io_col_link_sif_lo[x][S];
+    assign io_col_link_sif_li[x][S] = ver_link_sif_lo[N][x];
+    assign io_col_link_sif_li[x][N] = '0;
 
     // connect between io rtr
     if (x < (num_pods_x_p*num_tiles_x_p)-1) begin
-      assign io_link_sif_li[x][E] = io_link_sif_lo[x+1][W];
-      assign io_link_sif_li[x+1][W] = io_link_sif_lo[x][E];
+      assign io_row_link_sif_li[x][E] = io_row_link_sif_lo[x+1][W];
+      assign io_row_link_sif_li[x+1][W] = io_row_link_sif_lo[x][E];
     end
   end
 
 
 
   // Host link connection
-  assign io_link_sif_li[0][P] = io_link_sif_i;
-  assign io_link_sif_o = io_link_sif_lo[0][P];
+  assign io_proc_link_sif_li[0] = io_link_sif_i;
+  assign io_link_sif_o = io_proc_link_sif_lo[0];
 
 
 
@@ -753,8 +705,8 @@ module bsg_nonsynth_manycore_testbench
     ) io_p_tieoff (
       .clk_i(clk_i)
       ,.reset_i(reset_r)
-      ,.link_sif_i(io_link_sif_lo[i][P])
-      ,.link_sif_o(io_link_sif_li[i][P])
+      ,.link_sif_i(io_proc_link_sif_lo[i])
+      ,.link_sif_o(io_proc_link_sif_li[i])
     );
   end
 
@@ -764,11 +716,12 @@ module bsg_nonsynth_manycore_testbench
     ,.data_width_p(data_width_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
+    ,.row_link_p(1)
   ) io_w_tieoff (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
-    ,.link_sif_i(io_link_sif_lo[0][W])
-    ,.link_sif_o(io_link_sif_li[0][W])
+    ,.link_sif_i(io_row_link_sif_lo[0][W])
+    ,.link_sif_o(io_row_link_sif_li[0][W])
   );
 
   // IO east end tieoff
@@ -777,11 +730,12 @@ module bsg_nonsynth_manycore_testbench
     ,.data_width_p(data_width_p)
     ,.x_cord_width_p(x_cord_width_p)
     ,.y_cord_width_p(y_cord_width_p)
+    ,.row_link_p(1)
   ) io_e_tieoff (
     .clk_i(clk_i)
     ,.reset_i(reset_r)
-    ,.link_sif_i(io_link_sif_lo[(num_pods_x_p*num_tiles_x_p)-1][E])
-    ,.link_sif_o(io_link_sif_li[(num_pods_x_p*num_tiles_x_p)-1][E])
+    ,.link_sif_i(io_row_link_sif_lo[(num_pods_x_p*num_tiles_x_p)-1][E])
+    ,.link_sif_o(io_row_link_sif_li[(num_pods_x_p*num_tiles_x_p)-1][E])
   );
 
 
@@ -801,7 +755,7 @@ module bsg_nonsynth_manycore_testbench
   end
 
 
-  // HOR TIEOFF (local link)
+  // HOR TIEOFF (neighbor link)
   for (genvar i = W; i <= E; i++) begin
     for (genvar j = 0; j < num_pods_y_p; j++) begin
       for (genvar k = 0; k < num_tiles_y_p; k++) begin
@@ -810,31 +764,28 @@ module bsg_nonsynth_manycore_testbench
           ,.data_width_p(data_width_p)
           ,.x_cord_width_p(x_cord_width_p)
           ,.y_cord_width_p(y_cord_width_p)
+          ,.row_link_p(1)
         ) hor_tieoff (
           .clk_i(clk_i)
           ,.reset_i(reset_r)
-          ,.link_sif_i(hor_link_sif_lo[i][j][k])
-          ,.link_sif_o(hor_link_sif_li[i][j][k])
+          ,.link_sif_i(hor_link_sif_lo[i][j][k][0])
+          ,.link_sif_o(hor_link_sif_li[i][j][k][0])
         );
       end
     end
   end
 
 
-  // RUCHE LINK TIEOFF (west)
-  for (genvar j = 0; j < num_pods_y_p; j++) begin
-    for (genvar k = 0; k < num_tiles_y_p; k++) begin
-      // if ruche factor is even, tieoff with '1
-      // if ruche factor is odd,  tieoff with '0
-      assign ruche_link_li[W][j][k] = (ruche_factor_X_p%2 == 0) ? '1 : '0;
-    end
-  end
-
-  // RUCHE LINK TIEOFF (east)
-  for (genvar j = 0; j < num_pods_y_p; j++) begin
-    for (genvar k = 0; k < num_tiles_y_p; k++) begin
-      // always tieoff with '0;
-      assign ruche_link_li[E][j][k] = '0;
+  // RUCHE LINK TIEOFF
+  if (ruche_factor_X_p > 0) begin: rt
+    for (genvar j = 0; j < num_pods_y_p; j++) begin
+      for (genvar k = 0; k < num_tiles_y_p; k++) begin
+        // west: if ruche factor is even, tieoff with '1
+        //       if ruche factor is odd,  tieoff with '0
+        assign hor_link_sif_li[W][j][k][1] = (ruche_factor_X_p%2 == 0) ? '1 : '0;
+        // east: always tieoff with '0;
+        assign hor_link_sif_li[E][j][k][1] = '0;
+      end
     end
   end
   

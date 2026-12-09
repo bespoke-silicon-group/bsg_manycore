@@ -1,5 +1,5 @@
 // Single-tile testbench.
-// DUT: one bsg_manycore_tile_compute_mesh. The testbench is the rest of the machine: a host
+// DUT: one bsg_manycore_tile_compute (2D mesh, ruche_factor_X_p = 0). The testbench is the rest of the machine: a host
 // that loads and starts the tile, and a memory model that answers the tile's remote requests.
 // The timing of everything the tile sees can be varied (plusargs below), which the same
 // program must not notice. Modules bound into the core print traces, check end-of-run
@@ -65,8 +65,106 @@ module tile_tb
   always #5 clk = ~clk;
   logic reset = 1;
 
-  bsg_manycore_link_sif_s [S:W] link_li, link_lo;
+  // The testbench plays the tile's neighbors on whole packets (link_li, link_lo). A request
+  // on the tile's links leaves out one coordinate (bsg_manycore_defines.svh): src_y on W/E,
+  // which the testbench restores with the tile's y, as it is in the tile's row; x_cord on
+  // N/S, restored with the tile's x, as it is in the tile's column. A response on W/E
+  // leaves out y_cord, also restored with the tile's y, as it is in its destination row.
+  `declare_bsg_ready_and_link_sif_s(`bsg_manycore_packet_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p), tb_fwd_link_s);
+  typedef struct packed {
+    tb_fwd_link_s fwd;
+    bsg_manycore_rev_link_sif_s rev;
+  } tb_link_s;
+  tb_link_s [S:W] link_li, link_lo;
 
+`ifdef bsg_manycore_row_link_fwd_pack
+`ifdef bsg_manycore_row_link_rev_pack
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  bsg_manycore_row_link_sif_s [E:W] tile_hor_link_li, tile_hor_link_lo;
+`else
+  // a revision whose W/E links are bsg_manycore_link_sif_s, with whole responses
+  bsg_manycore_link_sif_s [E:W] tile_hor_link_li, tile_hor_link_lo;
+`endif
+  bsg_manycore_link_sif_s [S:N] tile_ver_link_li, tile_ver_link_lo;
+
+  for (genvar d = W; d <= E; d++) begin: row
+    assign tile_hor_link_li[d].fwd.v = link_li[d].fwd.v;
+    assign tile_hor_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
+    assign tile_hor_link_li[d].fwd.data =
+      `bsg_manycore_row_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].fwd.v = tile_hor_link_lo[d].fwd.v;
+    assign link_lo[d].fwd.ready_and_rev = tile_hor_link_lo[d].fwd.ready_and_rev;
+    assign link_lo[d].fwd.data =
+      `bsg_manycore_row_link_fwd_unpack(tile_hor_link_lo[d].fwd.data, my_gy, x_cord_width_p, y_cord_width_p);
+
+    assign tile_hor_link_li[d].rev.v = link_li[d].rev.v;
+    assign tile_hor_link_li[d].rev.ready_and_rev = link_li[d].rev.ready_and_rev;
+    assign link_lo[d].rev.v = tile_hor_link_lo[d].rev.v;
+    assign link_lo[d].rev.ready_and_rev = tile_hor_link_lo[d].rev.ready_and_rev;
+`ifdef bsg_manycore_row_link_rev_pack
+    assign tile_hor_link_li[d].rev.data =
+      `bsg_manycore_row_link_rev_pack(link_li[d].rev.data, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].rev.data =
+      `bsg_manycore_row_link_rev_unpack(tile_hor_link_lo[d].rev.data, my_gy, x_cord_width_p, y_cord_width_p);
+`else
+    assign tile_hor_link_li[d].rev.data = link_li[d].rev.data;
+    assign link_lo[d].rev.data = tile_hor_link_lo[d].rev.data;
+`endif
+  end
+
+  for (genvar d = N; d <= S; d++) begin: col
+    assign tile_ver_link_li[d].fwd.v = link_li[d].fwd.v;
+    assign tile_ver_link_li[d].fwd.ready_and_rev = link_li[d].fwd.ready_and_rev;
+    assign tile_ver_link_li[d].fwd.data =
+      `bsg_manycore_col_link_fwd_pack(link_li[d].fwd.data, x_cord_width_p, y_cord_width_p);
+    assign tile_ver_link_li[d].rev = link_li[d].rev;
+    assign link_lo[d].fwd.v = tile_ver_link_lo[d].fwd.v;
+    assign link_lo[d].fwd.ready_and_rev = tile_ver_link_lo[d].fwd.ready_and_rev;
+    assign link_lo[d].fwd.data =
+      `bsg_manycore_col_link_fwd_unpack(tile_ver_link_lo[d].fwd.data, my_gx, x_cord_width_p, y_cord_width_p);
+    assign link_lo[d].rev = tile_ver_link_lo[d].rev;
+  end
+
+  bsg_manycore_tile_compute #(
+    .dmem_size_p(dmem_size_p)
+    ,.vcache_size_p(vcache_sets_p*vcache_ways_p*vcache_block_size_in_words_p)
+    ,.icache_entries_p(icache_entries_p)
+    ,.icache_tag_width_p(icache_tag_width_p)
+    ,.icache_block_size_in_words_p(icache_block_size_in_words_p)
+    ,.x_cord_width_p(x_cord_width_p)
+    ,.y_cord_width_p(y_cord_width_p)
+    ,.pod_x_cord_width_p(pod_x_cord_width_lp)
+    ,.pod_y_cord_width_p(pod_y_cord_width_lp)
+    ,.num_tiles_x_p(num_tiles_x_p)
+    ,.num_tiles_y_p(num_tiles_y_p)
+    ,.data_width_p(data_width_p)
+    ,.addr_width_p(addr_width_p)
+    ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
+    ,.vcache_sets_p(vcache_sets_p)
+    ,.ipoly_hashing_p(ipoly_hashing_p)
+    ,.ruche_factor_X_p(0)
+    ,.barrier_ruche_factor_X_p(3)
+  ) dut (
+    .clk_i(clk)
+    ,.reset_i(reset)
+    ,.reset_o()
+    ,.ver_link_i(tile_ver_link_li)
+    ,.ver_link_o(tile_ver_link_lo)
+    ,.hor_link_i(tile_hor_link_li)
+    ,.hor_link_o(tile_hor_link_lo)
+    ,.ver_barrier_link_i('0)
+    ,.ver_barrier_link_o()
+    ,.hor_barrier_link_i('0)
+    ,.hor_barrier_link_o()
+    ,.global_x_i(my_gx)
+    ,.global_y_i(my_gy)
+    ,.global_x_o()
+    ,.global_y_o()
+  );
+`else
+  // The RTL of a revision before the reduced links and the single compute tile (REF=<rev>
+  // in the Makefile): its links carry whole packets, and its 2D mesh tile is
+  // bsg_manycore_tile_compute_mesh.
   bsg_manycore_tile_compute_mesh #(
     .dmem_size_p(dmem_size_p)
     ,.vcache_size_p(vcache_sets_p*vcache_ways_p*vcache_block_size_in_words_p)
@@ -99,6 +197,7 @@ module tile_tb
     ,.global_x_o()
     ,.global_y_o()
   );
+`endif
 
   // EVA -> NPA for preloading the memory model with the same map the core uses
   logic [31:0] xl_eva;

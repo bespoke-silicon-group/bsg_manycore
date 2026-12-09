@@ -9,7 +9,7 @@
 // tiles; the 8-worker lists merge pairs of blocks (worker k // 2), the 4- and
 // 2-worker lists merge those again.
 // 2 workers: worker i of the 8-worker lists maps to i*2/8
-threads_group -module "bsg_manycore_tile_compute_ruche" -workers 128->2: {
+threads_group -module "bsg_manycore_tile_compute" -workers 128->2: {
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -24,7 +24,7 @@ threads_group -module "bsg_manycore_tile_vcache" -workers 32->2: {
     1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
 }
 // 4 workers: worker i of the 8-worker lists maps to i*4/8
-threads_group -module "bsg_manycore_tile_compute_ruche" -workers 128->4: {
+threads_group -module "bsg_manycore_tile_compute" -workers 128->4: {
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
     1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
@@ -38,7 +38,7 @@ threads_group -module "bsg_manycore_tile_vcache" -workers 32->4: {
     0 0 0 0 1 1 1 1 0 0 0 0 1 1 1 1
     2 2 2 2 3 3 3 3 2 2 2 2 3 3 3 3
 }
-threads_group -module "bsg_manycore_tile_compute_ruche" -workers 128->8: {
+threads_group -module "bsg_manycore_tile_compute" -workers 128->8: {
      0  0  0  0  0  0  0  0  1  1  1  1  1  1  1  1
      0  0  0  0  0  0  0  0  1  1  1  1  1  1  1  1
      2  2  2  2  2  2  2  2  3  3  3  3  3  3  3  3
@@ -48,7 +48,7 @@ threads_group -module "bsg_manycore_tile_compute_ruche" -workers 128->8: {
      6  6  6  6  6  6  6  6  7  7  7  7  7  7  7  7
      6  6  6  6  6  6  6  6  7  7  7  7  7  7  7  7
 }
-threads_group -module "bsg_manycore_tile_compute_ruche" -workers 128->16: {
+threads_group -module "bsg_manycore_tile_compute" -workers 128->16: {
      0  0  0  0  1  1  1  1  2  2  2  2  3  3  3  3
      0  0  0  0  1  1  1  1  2  2  2  2  3  3  3  3
      4  4  4  4  5  5  5  5  6  6  6  6  7  7  7  7

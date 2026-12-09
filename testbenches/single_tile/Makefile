@@ -1,4 +1,4 @@
-# Single-tile testbench: one bsg_manycore_tile_compute_mesh, random and directed programs,
+# Single-tile testbench: one bsg_manycore_tile_compute (2D mesh), random and directed programs,
 # varied timing. See README.md.
 #
 #   make                  build this tree's simulator (build/new/sim)

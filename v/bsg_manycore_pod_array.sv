@@ -1,7 +1,10 @@
 /**
- *    bsg_manycore_pod_ruche_array.v
+ *    bsg_manycore_pod_array.sv
  *
- *    this module instantiates an array of pods.
+ *    this module instantiates an array of pods: a 2D mesh with, when
+ *    ruche_factor_X_p > 0, half ruche X. Each row of tiles has edge_links_lp
+ *    horizontal links on each side: [0] is the neighbor link and, when
+ *    ruche_factor_X_p > 0, [1] is a ruche link (see bsg_manycore_pod_row).
  *
  */
 
@@ -9,7 +12,7 @@
 `include "bsg_manycore_defines.svh"
 
 
-module bsg_manycore_pod_ruche_array
+module bsg_manycore_pod_array
   import bsg_noc_pkg::*;
   import bsg_tag_pkg::*;
   import bsg_manycore_pkg::*;
@@ -21,7 +24,9 @@ module bsg_manycore_pod_ruche_array
     , `BSG_INV_PARAM(y_cord_width_p)
     , `BSG_INV_PARAM(addr_width_p)
     , `BSG_INV_PARAM(data_width_p)
+    // 0 for a 2D mesh; otherwise 2 or more
     , `BSG_INV_PARAM(ruche_factor_X_p)
+    // 1 or more
     , `BSG_INV_PARAM(barrier_ruche_factor_X_p)
 
     , num_subarray_x_p=1
@@ -58,12 +63,13 @@ module bsg_manycore_pod_ruche_array
     , y_subcord_width_lp=`BSG_SAFE_CLOG2(num_tiles_y_p)
 
 
-    , manycore_link_sif_width_lp =
-      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
     , wh_link_sif_width_lp = 
       `bsg_ready_and_link_sif_width(wh_flit_width_p)
-    , ruche_x_link_sif_width_lp = 
-      `bsg_manycore_ruche_x_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_link_sif_width_lp =
+      `bsg_manycore_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , manycore_row_link_sif_width_lp =
+      `bsg_manycore_row_link_sif_width(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p)
+    , edge_links_lp = (ruche_factor_X_p > 0) ? 2 : 1
 
     // This is used to define heterogeneous arrays. Each index defines
     // the type of an X/Y coordinate in the array. This is a vector of
@@ -84,13 +90,9 @@ module bsg_manycore_pod_ruche_array
     , input  [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_i
     , output [E:W][num_pods_y_p-1:0][S:N][wh_ruche_factor_p-1:0][wh_link_sif_width_lp-1:0] wh_link_sif_o
 
-    // horizontal local links
-    , input  [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_i
-    , output [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][manycore_link_sif_width_lp-1:0] hor_link_sif_o
-    
-    // horizontal ruche links
-    , input  [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][ruche_x_link_sif_width_lp-1:0] ruche_link_i
-    , output [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][ruche_x_link_sif_width_lp-1:0] ruche_link_o
+    // horizontal links: [0] neighbor, [1] ruche
+    , input  [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_i
+    , output [E:W][num_pods_y_p-1:0][num_tiles_y_p-1:0][edge_links_lp-1:0][manycore_row_link_sif_width_lp-1:0] hor_link_sif_o
     
 
     // bsg_tag interface
@@ -101,16 +103,13 @@ module bsg_manycore_pod_ruche_array
 
 
   `declare_bsg_manycore_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
-  `declare_bsg_manycore_ruche_x_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
+  `declare_bsg_manycore_row_link_sif_s(addr_width_p,data_width_p,x_cord_width_p,y_cord_width_p);
   `declare_bsg_ready_and_link_sif_s(wh_flit_width_p, wh_link_sif_s);
 
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0] hor_link_sif_li;
-  bsg_manycore_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0] hor_link_sif_lo;
+  bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_li;
+  bsg_manycore_row_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0][edge_links_lp-1:0] hor_link_sif_lo;
   bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_li;
   bsg_manycore_link_sif_s [num_pods_y_p-1:0][S:N][num_pods_x_p-1:0][num_tiles_x_p-1:0] ver_link_sif_lo;
-
-  bsg_manycore_ruche_x_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0] ruche_link_li;  
-  bsg_manycore_ruche_x_link_sif_s [num_pods_y_p-1:0][E:W][num_tiles_y_p-1:0] ruche_link_lo;  
 
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][wh_ruche_factor_p-1:0] wh_link_sif_li;
   wh_link_sif_s [num_pods_y_p-1:0][E:W][S:N][wh_ruche_factor_p-1:0] wh_link_sif_lo;
@@ -142,7 +141,7 @@ module bsg_manycore_pod_ruche_array
       );
     end
 
-    bsg_manycore_pod_ruche_row #(
+    bsg_manycore_pod_row #(
       .num_tiles_x_p(num_tiles_x_p)
       ,.num_tiles_y_p(num_tiles_y_p)
       ,.pod_x_cord_width_p(pod_x_cord_width_p)
@@ -191,8 +190,6 @@ module bsg_manycore_pod_ruche_array
       ,.hor_link_sif_o(hor_link_sif_lo[y])
       ,.ver_link_sif_i(ver_link_sif_li[y])
       ,.ver_link_sif_o(ver_link_sif_lo[y])
-      ,.ruche_link_i(ruche_link_li[y])
-      ,.ruche_link_o(ruche_link_lo[y])
 
       ,.wh_link_sif_i(wh_link_sif_li[y])
       ,.wh_link_sif_o(wh_link_sif_lo[y])
@@ -227,20 +224,12 @@ module bsg_manycore_pod_ruche_array
 
 
     // connect horizontal links on the side to the west
-    // local
     assign hor_link_sif_o[W][y] = hor_link_sif_lo[y][W];
     assign hor_link_sif_li[y][W] = hor_link_sif_i[W][y];
-    // ruche
-    assign ruche_link_o[W][y] = ruche_link_lo[y][W];
-    assign ruche_link_li[y][W] = ruche_link_i[W][y];
 
     // connect horizontal links on the side to the east
-    // local
     assign hor_link_sif_o[E][y] = hor_link_sif_lo[y][E];
     assign hor_link_sif_li[y][E] = hor_link_sif_i[E][y];
-    // ruche
-    assign ruche_link_o[E][y] = ruche_link_lo[y][E];
-    assign ruche_link_li[y][E] = ruche_link_i[E][y];
 
     // connect wh to the west
     assign wh_link_sif_o[W][y][N] = wh_link_sif_lo[y][W][N];
@@ -259,4 +248,4 @@ module bsg_manycore_pod_ruche_array
 
 endmodule
 
-`BSG_ABSTRACT_MODULE(bsg_manycore_pod_ruche_array)
+`BSG_ABSTRACT_MODULE(bsg_manycore_pod_array)
