@@ -196,6 +196,8 @@ module bsg_manycore_top_crossbar
           ,.hetero_type_p(0)
           ,.num_tiles_x_p(num_tiles_x_p)
           ,.num_tiles_y_p(num_tiles_y_p)
+          // one vcache row on each side, at y = 2**y_subcord - 1 and 2*(2**y_subcord)
+          ,.num_vcache_rows_p(1)
           ,.vcache_block_size_in_words_p(vcache_block_size_in_words_p)
           ,.vcache_sets_p(vcache_sets_p)
           ,.fwd_fifo_els_p(credit_fifo_els_lp)

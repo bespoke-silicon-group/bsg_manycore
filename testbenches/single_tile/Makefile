@@ -29,11 +29,12 @@ $(BUILD)/new/sim: $(addprefix $(TB_DIR)/,tile_tb.sv xcheck.sv files.f.in build.s
                   $(wildcard $(BSG_MANYCORE_DIR)/v/*.sv* $(BSG_MANYCORE_DIR)/v/vanilla_bean/*.sv*)
 	$(TB_DIR)/build.sh $(BUILD)/new $(BSG_MANYCORE_DIR)/v
 
-# the RTL of another revision under this testbench
+# the RTL of another revision under this testbench. Its modules may lack parameters
+# that tile_tb.sv passes (num_vcache_rows_p); Verilator ignores those.
 ref:
 	rm -rf $(BUILD)/ref && mkdir -p $(BUILD)/ref
 	git -C $(BSG_MANYCORE_DIR) archive $(REF) v | tar -x -C $(BUILD)/ref
-	$(TB_DIR)/build.sh $(BUILD)/ref $(BUILD)/ref/v
+	$(TB_DIR)/build.sh $(BUILD)/ref $(BUILD)/ref/v $(if $(filter vcs,$(SIM)),,-Wno-PINNOTFOUND)
 
 random: sim
 	st=0; for m in plain irq nest far int; do python3 $(TB_DIR)/run.py $$m 1 $(N) $(SIMS) || st=1; done; exit $$st
