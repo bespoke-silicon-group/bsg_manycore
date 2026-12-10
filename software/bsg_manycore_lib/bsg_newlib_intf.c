@@ -1,5 +1,4 @@
 #include <stdlib.h>
-#include <dramfs/dramfs_fs.h>
 #include <dramfs/dramfs_intf.h>
 
 #include "bsg_manycore.h"
@@ -16,11 +15,9 @@ void dramfs_init(void) {
     bsg_set_tile_x_y();
   #endif
 
-  // Init file system. libgloss-dramfs marks dramfs_fs_init() as a
-  // constructor, but the manycore crt.S does not run __libc_init_array, so
-  // it is called explicitly here. It mounts the LFS image (if one was linked
-  // in via lfs.c) and calls exit() itself on failure.
-  dramfs_fs_init();
+  // The filesystem is not mounted here: crt.S does not run the constructors,
+  // and open(), stat() and the other path calls mount it on first use, so a
+  // program that never touches a file does not pay for the mount.
 }
 
 void dramfs_exit(int exit_status) {
