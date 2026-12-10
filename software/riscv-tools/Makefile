@@ -54,7 +54,7 @@ LIBGLOSS_DRAMFS_REPO    := libgloss-dramfs
 LIBGLOSS_DRAMFS_URL     ?= https://github.com/black-parrot-sdk/$(LIBGLOSS_DRAMFS_REPO).git
 # littlefs v2 from upstream, with mkdir()/rmdir(): the littlefs_v2 branch
 # (black-parrot-sdk/libgloss-dramfs#1) until it merges
-LIBGLOSS_DRAMFS_VERSION ?= 24ce04e7e42c4ed3b52096ba531565ead202fa0a
+LIBGLOSS_DRAMFS_VERSION ?= 809e66f55f5d1cc9563e5d626341ec3526ef62bd
 NEWLIB_TUPLE            := riscv32-unknown-elf-dramfs
 
 SPIKE_REPO        := riscv-isa-sim
@@ -257,10 +257,14 @@ build-libgloss-dramfs: checkout-libgloss-dramfs
 	mkdir -p $(LIBGLOSS_DRAMFS_REPO)/build
 	# Modern config.sub rejects the "elf-dramfs" OS field, so configure for
 	# the plain elf triple and name the -dramfs- tools explicitly.
+	# configure links a test program, which fails once a previous build has
+	# installed dramfs as libgloss.a (below): it needs symbols that only a
+	# dramfs linker script defines. -nostdlib keeps libgloss out of that link.
 	cd $(LIBGLOSS_DRAMFS_REPO)/build && \
 		../configure --prefix=$(RISCV)/$(NEWLIB_TUPLE) --host=riscv32-unknown-elf \
 			CC=$(NEWLIB_TUPLE)-gcc AR=$(NEWLIB_TUPLE)-ar \
-			LD=$(NEWLIB_TUPLE)-ld SIZE=$(NEWLIB_TUPLE)-size
+			LD=$(NEWLIB_TUPLE)-ld SIZE=$(NEWLIB_TUPLE)-size \
+			LDFLAGS=-nostdlib
 	$(MAKE) -C $(LIBGLOSS_DRAMFS_REPO)/build -j1 all install
 	# gcc's default link spec always adds -lgloss. Point it at dramfs (as the
 	# old newlib fork did) instead of upstream newlib's riscv libgloss, whose
