@@ -577,9 +577,7 @@ module tile_tb
     @(negedge clk);
 
     // icache load
-    // With more than one way, load every slot by default, as nbf.py does: there are no valid
-    // bits, and a slot left at its initial value could duplicate a block in another way.
-    nload = (icache_words >= 0) ? icache_words : ((icache_ways_p > 1) ? icache_entries_p : nprog);
+    nload = (icache_words < 0) ? nprog : icache_words;
     if (nload > icache_entries_p) nload = icache_entries_p;
     if (!$test$plusargs("nopad"))
       nload = ((nload + icache_block_size_in_words_p - 1) / icache_block_size_in_words_p) * icache_block_size_in_words_p;
