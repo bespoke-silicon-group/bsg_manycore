@@ -135,7 +135,7 @@ SPMD_COMMON_OBJECTS += bsg_newlib_intf.o
 LFS_BLOCK_SIZE ?= 128
 LFS_BLOCK_COUNT ?= 64
 # Max simultaneously open fds, including stdin/stdout/stderr. Each entry is
-# ~64B of .bss; 20 matches the table size of the old bsg_newlib_dramfs.
+# ~96B of .bss; 20 matches the table size of the old bsg_newlib_dramfs.
 DRAMFS_MAX_FDS ?= 20
 
 lfs.c: $(IN_FILES)

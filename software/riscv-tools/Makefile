@@ -52,7 +52,9 @@ TOOLCHAIN_NEWLIB_PATCH := $(abspath riscv-gnu-toolchain-newlib-small.patch)
 
 LIBGLOSS_DRAMFS_REPO    := libgloss-dramfs
 LIBGLOSS_DRAMFS_URL     ?= https://github.com/black-parrot-sdk/$(LIBGLOSS_DRAMFS_REPO).git
-LIBGLOSS_DRAMFS_VERSION ?= 943c8de5924c91eafe0ced385ed7ae270744bcf4
+# littlefs v2 from upstream, with mkdir()/rmdir(): the littlefs_v2 branch
+# (black-parrot-sdk/libgloss-dramfs#1) until it merges
+LIBGLOSS_DRAMFS_VERSION ?= 24ce04e7e42c4ed3b52096ba531565ead202fa0a
 NEWLIB_TUPLE            := riscv32-unknown-elf-dramfs
 
 SPIKE_REPO        := riscv-isa-sim
@@ -171,14 +173,21 @@ ifeq ($(UNAME),Darwin)
 	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-gcc,$(GCC_ARM64_HOST_PATCH))
 endif
 
+# Moves an existing clone to LIBGLOSS_DRAMFS_VERSION too, so changing the
+# version takes effect on the next build-libgloss-dramfs. The submodule sync
+# picks up a littlefs URL that changed between versions.
 checkout-libgloss-dramfs: | $(LIBGLOSS_DRAMFS_REPO)
+	cd $(LIBGLOSS_DRAMFS_REPO) && \
+		{ git cat-file -e $(LIBGLOSS_DRAMFS_VERSION)^{commit} 2>/dev/null || git fetch origin; } && \
+		git checkout $(LIBGLOSS_DRAMFS_VERSION) && \
+		git submodule sync --recursive && \
+		git submodule update --init --recursive
+
 $(LIBGLOSS_DRAMFS_REPO):
 	@echo "====================================="
 	@echo "Cloning libgloss-dramfs repo..."
 	@echo "====================================="
 	git clone $(LIBGLOSS_DRAMFS_URL) $(LIBGLOSS_DRAMFS_REPO)
-	cd $(LIBGLOSS_DRAMFS_REPO) && git checkout $(LIBGLOSS_DRAMFS_VERSION) && \
-		git submodule update --init --recursive
 
 checkout-llvm: | $(LLVM_REPO)
 $(LLVM_REPO):
