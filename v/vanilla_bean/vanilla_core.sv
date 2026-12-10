@@ -152,6 +152,8 @@ module vanilla_core
   logic icache_v_li;
   logic icache_w_li;
   logic icache_read_pc_plus4_li;
+  logic icache_lru_stall_lo;
+  logic icache_lru_busy_lo;
 
   logic [pc_width_lp-1:0] icache_w_pc;
   logic [data_width_p-1:0] icache_winstr;
@@ -181,6 +183,8 @@ module vanilla_core
     ,.w_i(icache_w_li)
     ,.flush_i(icache_flush)
     ,.read_pc_plus4_i(icache_read_pc_plus4_li)
+    ,.lru_stall_o(icache_lru_stall_lo)
+    ,.lru_busy_o(icache_lru_busy_lo)
 
     ,.w_pc_i(icache_w_pc)
     ,.w_instr_i(icache_winstr)
@@ -1122,6 +1126,7 @@ module vanilla_core
 
   // IF stall signals
   logic stall_icache_store;
+  logic stall_icache_lru;
 
   // ID stall signals
   logic stall_depend_long_op;
@@ -1162,6 +1167,7 @@ module vanilla_core
     | stall_barrier;
 
   wire stall_all = stall_icache_store
+    | stall_icache_lru
     | stall_remote_ld_wb
     | stall_ifetch_wait
     | stall_remote_flw_wb;
@@ -1255,10 +1261,15 @@ module vanilla_core
     ? wb_ctrl_r.icache_miss
     : (~icache_miss | flush | reset_down);
 
-  assign icache_v_li = icache_v_i | ifetch_v_i
+  // With more than one way, a network write waits while LRU order writes
+  // are queued, and the pipeline stalls while the queue is full.
+  wire icache_net_w = icache_v_i & ~icache_lru_busy_lo;
+  assign stall_icache_lru = icache_lru_stall_lo;
+
+  assign icache_v_li = icache_net_w | ifetch_v_i
     | (read_icache & ~reset_i & ~stall_all & ~(stall_id & ~flush));
 
-  assign icache_w_li = icache_v_i | ifetch_v_i;
+  assign icache_w_li = icache_net_w | ifetch_v_i;
 
   assign icache_w_pc = ifetch_v_i
     ? {pc_r[pc_width_lp-1:lg_icache_block_size_in_words_lp], ifetch_count_r}
@@ -1268,7 +1279,7 @@ module vanilla_core
     ? ifetch_instr_i
     : icache_instr_i;
 
-  assign icache_yumi_o = icache_v_i & ~ifetch_v_i;
+  assign icache_yumi_o = icache_net_w & ~ifetch_v_i;
 
   assign icache_flush = flush | icache_miss_in_pipe;
   
