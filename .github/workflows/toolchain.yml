@@ -1,5 +1,5 @@
-# Builds the RISC-V GNU toolchain (software/riscv-tools) on Linux and macOS,
-# for the current GCC and for GCC 9, the toolchain before the upgrade.
+# Builds the RISC-V GNU toolchain (software/riscv-tools) on Linux, RHEL 9 and
+# macOS, for the current GCC and for GCC 9, the toolchain before the upgrade.
 name: toolchain
 
 on:
@@ -9,27 +9,44 @@ on:
       - '.github/workflows/toolchain.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        platform:
+          - { name: ubuntu-24.04, runner: ubuntu-24.04 }
+          # AlmaLinux 9 is binary compatible with RHEL 9
+          - { name: rhel9, runner: ubuntu-24.04, container: 'almalinux:9' }
+          - { name: macos-15, runner: macos-15 }
         gcc: [latest, '9']
         include:
           # The last commit that builds GCC 9.2 (bsg riscv-gnu-toolchain fork)
           - gcc: '9'
             ref: ba5a64555ab2c07f0332f37d279aecc587e4b5a9
-    name: gcc ${{ matrix.gcc }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: gcc ${{ matrix.gcc }} (${{ matrix.platform.name }})
+    runs-on: ${{ matrix.platform.runner }}
+    container: ${{ matrix.platform.container }}
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.ref }}
+      - name: Install dependencies (RHEL)
+        if: matrix.platform.container
+        run: |
+          dnf -y install dnf-plugins-core
+          dnf config-manager --set-enabled crb
+          dnf -y install autoconf automake bc bison bzip2 diffutils expat-devel \
+            file findutils flex gawk gcc gcc-c++ git gmp-devel gperf libmpc-devel \
+            libtool make mpfr-devel patch perl python3 tar texinfo wget which xz \
+            zlib-devel
+          echo "MAKE=make" >> "$GITHUB_ENV"
+          echo "JOBS=$(nproc)" >> "$GITHUB_ENV"
 
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux' && !matrix.platform.container
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake autotools-dev bc bison \
@@ -46,6 +63,10 @@ jobs:
             m4 make mpfr texinfo wget zlib
           echo "MAKE=gmake" >> "$GITHUB_ENV"
           echo "JOBS=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
 
       - name: Build
         working-directory: software/riscv-tools
