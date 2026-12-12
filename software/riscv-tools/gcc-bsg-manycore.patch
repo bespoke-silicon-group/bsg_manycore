@@ -1,0 +1,593 @@
+diff --git a/gcc/alias.cc b/gcc/alias.cc
+index 6e16b21327..ff5e11dbb3 100644
+--- a/gcc/alias.cc
++++ b/gcc/alias.cc
+@@ -3023,22 +3023,24 @@ true_dependence_1 (const_rtx mem, machine_mode mem_mode, rtx mem_addr,
+      addresses are involved and leave to the code below to determine
+      dependence.  We don't expect to find read-only set on MEM, but
+      stupid user tricks can produce them, so don't die.  */
+   if (MEM_READONLY_P (x)
+       && GET_CODE (x_addr) != AND
+       && GET_CODE (true_mem_addr) != AND)
+     return false;
+ 
+   /* If we have MEMs referring to different address spaces (which can
+      potentially overlap), we cannot easily tell from the addresses
+-     whether the references overlap.  */
+-  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x))
++     whether the references overlap, unless one is a subset of the other.  */
++  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x)
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (mem), MEM_ADDR_SPACE (x))
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (x), MEM_ADDR_SPACE (mem)))
+     return true;
+ 
+   base = find_base_term (x_addr);
+   if (base && (GET_CODE (base) == LABEL_REF
+ 	       || (GET_CODE (base) == SYMBOL_REF
+ 		   && CONSTANT_POOL_ADDRESS_P (base))))
+     return false;
+ 
+   rtx mem_base = find_base_term (true_mem_addr);
+   if (! base_alias_check (x_addr, base, true_mem_addr, mem_base,
+@@ -3130,22 +3132,24 @@ write_dependence_p (const_rtx mem,
+      Don't assume anything when AND addresses are involved and leave to
+      the code below to determine dependence.  */
+   if (!writep
+       && MEM_READONLY_P (mem)
+       && GET_CODE (true_x_addr) != AND
+       && GET_CODE (true_mem_addr) != AND)
+     return false;
+ 
+   /* If we have MEMs referring to different address spaces (which can
+      potentially overlap), we cannot easily tell from the addresses
+-     whether the references overlap.  */
+-  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x))
++     whether the references overlap, unless one is a subset of the other.  */
++  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x)
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (mem), MEM_ADDR_SPACE (x))
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (x), MEM_ADDR_SPACE (mem)))
+     return true;
+ 
+   base = find_base_term (true_mem_addr);
+   if (! writep
+       && base
+       && (GET_CODE (base) == LABEL_REF
+ 	  || (GET_CODE (base) == SYMBOL_REF
+ 	      && CONSTANT_POOL_ADDRESS_P (base))))
+     return false;
+ 
+@@ -3253,22 +3257,24 @@ may_alias_p (const_rtx mem, const_rtx x)
+      addresses are involved and leave to the code below to determine
+      dependence.  We don't expect to find read-only set on MEM, but
+      stupid user tricks can produce them, so don't die.  */
+   if (MEM_READONLY_P (x)
+       && GET_CODE (x_addr) != AND
+       && GET_CODE (mem_addr) != AND)
+     return false;
+ 
+   /* If we have MEMs referring to different address spaces (which can
+      potentially overlap), we cannot easily tell from the addresses
+-     whether the references overlap.  */
+-  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x))
++     whether the references overlap, unless one is a subset of the other.  */
++  if (MEM_ADDR_SPACE (mem) != MEM_ADDR_SPACE (x)
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (mem), MEM_ADDR_SPACE (x))
++      && !targetm.addr_space.subset_p (MEM_ADDR_SPACE (x), MEM_ADDR_SPACE (mem)))
+     return true;
+ 
+   rtx x_base = find_base_term (x_addr);
+   rtx mem_base = find_base_term (mem_addr);
+   if (! base_alias_check (x_addr, x_base, mem_addr, mem_base,
+ 			  GET_MODE (x), GET_MODE (mem_addr)))
+     return false;
+ 
+   if (nonoverlapping_memrefs_p (mem, x, true))
+     return false;
+diff --git a/gcc/config/riscv/bsg-vanilla-2020.md b/gcc/config/riscv/bsg-vanilla-2020.md
+new file mode 100644
+index 0000000000..17bc7e320b
+--- /dev/null
++++ b/gcc/config/riscv/bsg-vanilla-2020.md
+@@ -0,0 +1,95 @@
++;; Scheduling description for the bsg manycore vanilla core (2020 pipeline).
++;; Copyright (C) 2011-2026 Free Software Foundation, Inc.
++
++;; This file is part of GCC.
++
++;; GCC is free software; you can redistribute it and/or modify it
++;; under the terms of the GNU General Public License as published
++;; by the Free Software Foundation; either version 3, or (at your
++;; option) any later version.
++
++;; GCC is distributed in the hope that it will be useful, but WITHOUT
++;; ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
++;; or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
++;; License for more details.
++
++;; You should have received a copy of the GNU General Public License
++;; along with GCC; see the file COPYING3.  If not see
++;; <http://www.gnu.org/licenses/>.
++
++;; Single issue, in order.  The latencies are those of
++;; bespoke-silicon-group/riscv-gcc bsg_manycore_gcc_2 (bsg_vanilla_2020.md).
++
++(define_automaton "bsg_vanilla_2020")
++(define_cpu_unit "bsg_vanilla_2020_alu" "bsg_vanilla_2020")
++(define_cpu_unit "bsg_vanilla_2020_idiv" "bsg_vanilla_2020")
++(define_cpu_unit "bsg_vanilla_2020_fdiv" "bsg_vanilla_2020")
++
++;; Loads from the __remote address space go over the network.
++(define_insn_reservation "bsg_vanilla_2020_remote_load" 32
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "load,fpload")
++       (eq_attr "remote_mem_op" "yes"))
++  "bsg_vanilla_2020_alu")
++
++(define_insn_reservation "bsg_vanilla_2020_load" 2
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "load")
++       (eq_attr "remote_mem_op" "no"))
++  "bsg_vanilla_2020_alu")
++
++(define_insn_reservation "bsg_vanilla_2020_fpload" 3
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "fpload")
++       (eq_attr "remote_mem_op" "no"))
++  "bsg_vanilla_2020_alu")
++
++(define_insn_reservation "bsg_vanilla_2020_store" 1
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "store,fpstore"))
++  "bsg_vanilla_2020_alu")
++
++;; idiv occupies EXE for 1 cycle and the idiv unit for 33: 34 cycles.
++(define_insn_reservation "bsg_vanilla_2020_idiv" 34
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "idiv"))
++  "bsg_vanilla_2020_alu,bsg_vanilla_2020_idiv*33")
++
++(define_insn_reservation "bsg_vanilla_2020_imul" 2
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "imul"))
++  "bsg_vanilla_2020_alu")
++
++;; Integer to FP register: moves and conversions.
++(define_insn_reservation "bsg_vanilla_2020_i2f" 3
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "mtc,fcvt_i2f"))
++  "bsg_vanilla_2020_alu")
++
++(define_insn_reservation "bsg_vanilla_2020_f2i" 1
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "mfc,fcmp"))
++  "bsg_vanilla_2020_alu")
++
++;; fadd/fmul/fmadd, FP to integer and FP to FP conversions, and FP moves
++;; (fsgnj, fmin, fmax; 3 is the worst case of their directions).
++(define_insn_reservation "bsg_vanilla_2020_fpu" 3
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "fadd,fmul,fmadd,fcvt,fcvt_f2i,fmove"))
++  "bsg_vanilla_2020_alu")
++
++;; fdiv/fsqrt occupies EXE for 1 cycle and the fdiv unit for 25: 26 cycles.
++(define_insn_reservation "bsg_vanilla_2020_fdiv" 26
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "fdiv,fsqrt"))
++  "bsg_vanilla_2020_alu,bsg_vanilla_2020_fdiv*25")
++
++;; Everything else, including ALU ops, branches, atomics and the types of
++;; extensions the core does not have, takes one cycle.  riscv.cc asserts
++;; that every insn has a reservation.
++(define_insn_reservation "bsg_vanilla_2020_alu" 1
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (not (eq_attr "type" "load,fpload,store,fpstore,idiv,imul,mtc,fcvt_i2f,
++			     mfc,fcmp,fadd,fmul,fmadd,fcvt,fcvt_f2i,fmove,
++			     fdiv,fsqrt")))
++  "bsg_vanilla_2020_alu")
+diff --git a/gcc/config/riscv/riscv-c.cc b/gcc/config/riscv/riscv-c.cc
+index 369aac89c4..eada72eb7c 100644
+--- a/gcc/config/riscv/riscv-c.cc
++++ b/gcc/config/riscv/riscv-c.cc
+@@ -310,11 +310,13 @@ riscv_resolve_overloaded_builtin (location_t loc, tree fndecl,
+ 
+ /* Implement REGISTER_TARGET_PRAGMAS.  */
+ 
+ void
+ riscv_register_pragmas (void)
+ {
+   targetm.resolve_overloaded_builtin = riscv_resolve_overloaded_builtin;
+   targetm.check_builtin_call = riscv_check_builtin_call;
+   targetm.target_option.pragma_parse = riscv_pragma_target_parse;
+   c_register_pragma ("riscv", "intrinsic", riscv_pragma_intrinsic);
++  if (riscv_microarchitecture == bsg_vanilla_2020)
++    c_register_addr_space ("__remote", ADDR_SPACE_REMOTE);
+ }
+diff --git a/gcc/config/riscv/riscv-cores.def b/gcc/config/riscv/riscv-cores.def
+index 79a460f817..9105140d58 100644
+--- a/gcc/config/riscv/riscv-cores.def
++++ b/gcc/config/riscv/riscv-cores.def
+@@ -50,20 +50,21 @@ RISCV_TUNE("xt-c920", generic, generic_ooo_tune_info)
+ RISCV_TUNE("xt-c920v2", generic, generic_ooo_tune_info)
+ RISCV_TUNE("xiangshan-nanhu", xiangshan, xiangshan_nanhu_tune_info)
+ RISCV_TUNE("xiangshan-kunminghu", xiangshan, generic_ooo_tune_info)
+ RISCV_TUNE("spacemit-x60", spacemit_x60, spacemit_x60_tune_info)
+ RISCV_TUNE("generic-ooo", generic_ooo, generic_ooo_tune_info)
+ RISCV_TUNE("size", generic, optimize_size_tune_info)
+ RISCV_TUNE("mips-p8700", mips_p8700, mips_p8700_tune_info)
+ RISCV_TUNE("andes-25-series", andes_25_series, andes_25_tune_info)
+ RISCV_TUNE("andes-23-series", andes_23_series, andes_23_tune_info)
+ RISCV_TUNE("andes-45-series", andes_45_series, andes_45_tune_info)
++RISCV_TUNE("bsg_vanilla_2020", bsg_vanilla_2020, bsg_vanilla_2020_tune_info)
+ 
+ #undef RISCV_TUNE
+ 
+ /* This is a list of cores that implement RISC-V.
+ 
+    Before using #include to read this file, define a macro:
+ 
+       RISCV_CORE(CORE_NAME, ARCH, MICRO_ARCH)
+ 
+    The CORE_NAME is the name of the core, represented as a string.
+diff --git a/gcc/config/riscv/riscv-opts.h b/gcc/config/riscv/riscv-opts.h
+index 1c44bc4e6e..932822c569 100644
+--- a/gcc/config/riscv/riscv-opts.h
++++ b/gcc/config/riscv/riscv-opts.h
+@@ -58,20 +58,21 @@ enum riscv_microarchitecture_type {
+   sifive_p400,
+   sifive_p600,
+   xiangshan,
+   generic_ooo,
+   mips_p8700,
+   tt_ascalon_d8,
+   andes_25_series,
+   andes_23_series,
+   andes_45_series,
+   spacemit_x60,
++  bsg_vanilla_2020,
+ };
+ extern enum riscv_microarchitecture_type riscv_microarchitecture;
+ 
+ enum riscv_align_data {
+   riscv_align_data_type_xlen,
+   riscv_align_data_type_natural
+ };
+ 
+ /* Where to get the canary for the stack protector.  */
+ enum stack_protector_guard {
+diff --git a/gcc/config/riscv/riscv-protos.h b/gcc/config/riscv/riscv-protos.h
+index dd029c7041..b205d96113 100644
+--- a/gcc/config/riscv/riscv-protos.h
++++ b/gcc/config/riscv/riscv-protos.h
+@@ -118,20 +118,21 @@ extern int riscv_load_store_insns (rtx, rtx_insn *);
+ extern rtx riscv_emit_move (rtx, rtx);
+ extern bool riscv_split_symbol (rtx, rtx, machine_mode, rtx *);
+ extern bool riscv_split_symbol_type (enum riscv_symbol_type);
+ extern rtx riscv_unspec_address (rtx, enum riscv_symbol_type);
+ extern void riscv_move_integer (rtx, rtx, HOST_WIDE_INT, machine_mode);
+ extern bool riscv_legitimize_move (machine_mode, rtx, rtx);
+ extern rtx riscv_subword (rtx, bool);
+ extern bool riscv_split_64bit_move_p (rtx, rtx);
+ extern void riscv_split_doubleword_move (rtx, rtx);
+ extern const char *riscv_output_move (rtx, rtx);
++extern bool riscv_remote_load_p (rtx_insn *);
+ extern const char *riscv_output_return ();
+ extern void riscv_declare_function_name (FILE *, const char *, tree);
+ extern void riscv_declare_function_size (FILE *, const char *, tree);
+ extern void riscv_asm_output_alias (FILE *, const tree, const tree);
+ extern void riscv_asm_output_external (FILE *, const tree, const char *);
+ extern bool
+ riscv_zcmp_valid_stack_adj_bytes_p (HOST_WIDE_INT, int);
+ extern void riscv_legitimize_poly_move (machine_mode, rtx, rtx, rtx);
+ extern void riscv_expand_usadd (rtx, rtx, rtx);
+ extern void riscv_expand_ssadd (rtx, rtx, rtx);
+diff --git a/gcc/config/riscv/riscv.cc b/gcc/config/riscv/riscv.cc
+index 8a39c791c2..1f95591b25 100644
+--- a/gcc/config/riscv/riscv.cc
++++ b/gcc/config/riscv/riscv.cc
+@@ -681,20 +681,45 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
+   true,						/* use_zero_stride_load */
+   false,					/* speculative_sched_vsetvl */
+   RISCV_FUSE_NOTHING,                           /* fusible_ops */
+   &generic_vector_cost,				/* vector cost */
+   NULL,						/* function_align */
+   NULL,						/* jump_align */
+   NULL,						/* loop_align */
+   true,						/* prefer-agnostic.  */
+ };
+ 
++/* Costs to use when optimizing for the bsg manycore vanilla core.  */
++static const struct riscv_tune_param bsg_vanilla_2020_tune_info = {
++  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
++  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
++  {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
++  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* int_mul */
++  {COSTS_N_INSNS (6), COSTS_N_INSNS (6)},	/* int_div */
++  1,						/* issue_rate */
++  3,						/* branch_cost */
++  5,						/* memory_cost */
++  8,						/* fmv_cost */
++  true,						/* slow_unaligned_access */
++  false,					/* vector_unaligned_access */
++  false,					/* use_divmod_expansion */
++  false,					/* overlap_op_by_pieces */
++  true,						/* use_zero_stride_load */
++  false,					/* speculative_sched_vsetvl */
++  RISCV_FUSE_NOTHING,                           /* fusible_ops */
++  NULL,						/* vector cost */
++  NULL,						/* function_align */
++  NULL,						/* jump_align */
++  NULL,						/* loop_align */
++  false,					/* prefer-agnostic.  */
++};
++
+ /* Costs to use when optimizing for size.  */
+ static const struct riscv_tune_param optimize_size_tune_info = {
+   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_add */
+   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_mul */
+   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_div */
+   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* int_mul */
+   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* int_div */
+   1,						/* issue_rate */
+   1,						/* branch_cost */
+   2,						/* memory_cost */
+@@ -16534,21 +16559,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+       && addr.type == ADDRESS_REG)
+     {
+       if (TARGET_XMIPSCBOP)
+ 	return (CONST_INT_P (addr.offset)
+ 		&& MIPS_RISCV_9BIT_OFFSET_P (INTVAL (addr.offset)));
+     }
+ 
+   return true;
+ }
+ 
++/* Return true if INSN loads from the __remote address space.  */
++
++bool
++riscv_remote_load_p (rtx_insn *insn)
++{
++  rtx set = single_set (insn);
++  if (!set)
++    return false;
++  subrtx_iterator::array_type array;
++  FOR_EACH_SUBRTX (iter, array, SET_SRC (set), NONCONST)
++    if (MEM_P (*iter) && MEM_ADDR_SPACE (*iter) == ADDR_SPACE_REMOTE)
++      return true;
++  return false;
++}
++
++/* Implement TARGET_ADDR_SPACE_SUBSET_P.  __remote and the generic address
++   space are the same memory, so each is a subset of the other.  */
++
++static bool
++riscv_addr_space_subset_p (addr_space_t, addr_space_t)
++{
++  return true;
++}
++
++/* Implement TARGET_ADDR_SPACE_CONVERT.  Pointers in both address spaces
++   have the same representation.  */
++
++static rtx
++riscv_addr_space_convert (rtx op, tree, tree)
++{
++  return op;
++}
++
+ /* Initialize the GCC target structure.  */
++#undef TARGET_ADDR_SPACE_SUBSET_P
++#define TARGET_ADDR_SPACE_SUBSET_P riscv_addr_space_subset_p
++#undef TARGET_ADDR_SPACE_CONVERT
++#define TARGET_ADDR_SPACE_CONVERT riscv_addr_space_convert
+ #undef TARGET_ASM_ALIGNED_HI_OP
+ #define TARGET_ASM_ALIGNED_HI_OP "\t.half\t"
+ #undef TARGET_ASM_ALIGNED_SI_OP
+ #define TARGET_ASM_ALIGNED_SI_OP "\t.word\t"
+ #undef TARGET_ASM_ALIGNED_DI_OP
+ #define TARGET_ASM_ALIGNED_DI_OP "\t.dword\t"
+ 
+ #undef TARGET_OPTION_OVERRIDE
+ #define TARGET_OPTION_OVERRIDE riscv_option_override
+ 
+diff --git a/gcc/config/riscv/riscv.h b/gcc/config/riscv/riscv.h
+index 26e5e7cd64..f18ab29a41 100644
+--- a/gcc/config/riscv/riscv.h
++++ b/gcc/config/riscv/riscv.h
+@@ -1338,11 +1338,16 @@ extern void riscv_remove_unneeded_save_restore_calls (void);
+ #define MIPS_RISCV_9BIT_OFFSET_P(OFFSET) (IN_RANGE (OFFSET, 0, 511))
+ 
+ /* mips pref cache hint type.  */
+ typedef enum {
+     ICACHE_HINT = 0 << 3,
+     DCACHE_HINT = 1 << 3,
+     SCACHE_HINT = 2 << 3,
+     TCACHE_HINT = 3 << 3
+ } CacheHint;
+ 
++/* Named address space for memory outside the bsg manycore tile's
++   scratchpad.  Pointers into it are ordinary pointers; the qualifier only
++   tells the scheduler that loads through them have a long latency.  */
++#define ADDR_SPACE_REMOTE 1
++
+ #endif /* ! GCC_RISCV_H */
+diff --git a/gcc/config/riscv/riscv.md b/gcc/config/riscv/riscv.md
+index 3fe0ad0ccd..8b6e315ce6 100644
+--- a/gcc/config/riscv/riscv.md
++++ b/gcc/config/riscv/riscv.md
+@@ -663,25 +663,33 @@
+ 	  ;; routines.
+ 	  (eq_attr "move_type" "load,fpload")
+ 	  (symbol_ref "riscv_load_store_insns (operands[1], insn) * 4")
+ 	  (eq_attr "move_type" "store,fpstore")
+ 	  (symbol_ref "riscv_load_store_insns (operands[0], insn) * 4")
+ 	  ] (const_int 4)))
+ 
+ ;; Is copying of this instruction disallowed?
+ (define_attr "cannot_copy" "no,yes" (const_string "no"))
+ 
++;; Is this a load from the __remote address space (bsg_vanilla_2020)?
++(define_attr "remote_mem_op" "no,yes"
++  (if_then_else (and (eq_attr "type" "load,fpload")
++		     (match_test "riscv_remote_load_p (insn)"))
++		(const_string "yes")
++		(const_string "no")))
++
+ ;; Microarchitectures we know how to tune for.
+ ;; Keep this in sync with enum riscv_microarchitecture.
+ (define_attr "tune"
+   "generic,sifive_7,sifive_p400,sifive_p600,xiangshan,generic_ooo,mips_p8700,
+-   tt_ascalon_d8,andes_25_series,andes_23_series,andes_45_series,spacemit_x60"
++   tt_ascalon_d8,andes_25_series,andes_23_series,andes_45_series,spacemit_x60,
++   bsg_vanilla_2020"
+   (const (symbol_ref "((enum attr_tune) riscv_microarchitecture)")))
+ 
+ ;; Describe a user's asm statement.
+ (define_asm_attributes
+   [(set_attr "type" "multi")])
+ 
+ ;; Ghost instructions produce no real code and introduce no hazards.
+ ;; They exist purely to express an effect on dataflow.
+ (define_insn_reservation "ghost" 0
+   (eq_attr "type" "ghost")
+@@ -4986,10 +4994,11 @@
+ (include "sifive-7.md")
+ (include "sifive-p400.md")
+ (include "sifive-p600.md")
+ (include "generic-vector-ooo.md")
+ (include "generic-ooo.md")
+ (include "tt-ascalon-d8.md")
+ (include "andes-23-series.md")
+ (include "andes-25-series.md")
+ (include "andes-45-series.md")
+ (include "spacemit-x60.md")
++(include "bsg-vanilla-2020.md")
+diff --git a/gcc/doc/riscv-mtune.texi b/gcc/doc/riscv-mtune.texi
+index 6865bd6fbf..35a9a90a71 100644
+--- a/gcc/doc/riscv-mtune.texi
++++ b/gcc/doc/riscv-mtune.texi
+@@ -57,11 +57,13 @@ particular CPU name.  Permissible values for this option are:
+ @samp{size},
+ 
+ @samp{mips-p8700},
+ 
+ @samp{andes-25-series},
+ 
+ @samp{andes-23-series},
+ 
+ @samp{andes-45-series},
+ 
++@samp{bsg_vanilla_2020},
++
+ and all valid options for @option{-mcpu=}.
+diff --git a/gcc/tree.cc b/gcc/tree.cc
+index 2868cb0867..17d7e38c49 100644
+--- a/gcc/tree.cc
++++ b/gcc/tree.cc
+@@ -12320,44 +12320,66 @@ block_ultimate_origin (const_tree block)
+     return NULL_TREE;
+   else
+     {
+       gcc_checking_assert ((DECL_P (origin)
+ 			    && DECL_ORIGIN (origin) == origin)
+ 			   || BLOCK_ORIGIN (origin) == origin);
+       return origin;
+     }
+ }
+ 
++/* Return true if address space AS is the generic address space under
++   another name: each is a subset of the other and pointers into both have
++   the same mode, so a cast between such a pointer and an integer changes
++   no bits.  Such an address space only carries information for the target,
++   such as the latency of its loads.  */
++
++static bool
++addr_space_same_as_generic_p (addr_space_t as)
++{
++  return (targetm.addr_space.subset_p (as, ADDR_SPACE_GENERIC)
++	  && targetm.addr_space.subset_p (ADDR_SPACE_GENERIC, as)
++	  && targetm.addr_space.pointer_mode (as) == ptr_mode);
++}
++
+ /* Return true iff conversion from INNER_TYPE to OUTER_TYPE generates
+    no instruction.  */
+ 
+ bool
+ tree_nop_conversion_p (const_tree outer_type, const_tree inner_type)
+ {
+   if (!inner_type || inner_type == error_mark_node)
+     return false;
+ 
+-  /* Do not strip casts into or out of differing address spaces.  */
++  /* Do not strip casts into or out of differing address spaces, nor casts
++     between integers and pointers into them, unless the address space is
++     the generic one under another name.  */
+   if (POINTER_TYPE_P (outer_type)
+       && TYPE_ADDR_SPACE (TREE_TYPE (outer_type)) != ADDR_SPACE_GENERIC)
+     {
+-      if (!POINTER_TYPE_P (inner_type)
+-	  || (TYPE_ADDR_SPACE (TREE_TYPE (outer_type))
+-	      != TYPE_ADDR_SPACE (TREE_TYPE (inner_type))))
++      if (POINTER_TYPE_P (inner_type)
++	  ? (TYPE_ADDR_SPACE (TREE_TYPE (outer_type))
++	     != TYPE_ADDR_SPACE (TREE_TYPE (inner_type)))
++	  : !(INTEGRAL_TYPE_P (inner_type)
++	      && addr_space_same_as_generic_p
++		   (TYPE_ADDR_SPACE (TREE_TYPE (outer_type)))))
+ 	return false;
+     }
+   else if (POINTER_TYPE_P (inner_type)
+ 	   && TYPE_ADDR_SPACE (TREE_TYPE (inner_type)) != ADDR_SPACE_GENERIC)
+     {
+       /* We already know that outer_type is not a pointer with
+ 	 a non-generic address space.  */
+-      return false;
++      if (!(INTEGRAL_TYPE_P (outer_type)
++	    && addr_space_same_as_generic_p
++		 (TYPE_ADDR_SPACE (TREE_TYPE (inner_type)))))
++	return false;
+     }
+ 
+   /* Use precision rather then machine mode when we can, which gives
+      the correct answer even for submode (bit-field) types.  */
+   if ((INTEGRAL_TYPE_P (outer_type)
+        || POINTER_TYPE_P (outer_type)
+        || TREE_CODE (outer_type) == OFFSET_TYPE)
+       && (INTEGRAL_TYPE_P (inner_type)
+ 	  || POINTER_TYPE_P (inner_type)
+ 	  || TREE_CODE (inner_type) == OFFSET_TYPE))
+diff --git a/libgcc/config/riscv/t-softfp32 b/libgcc/config/riscv/t-softfp32
+index 41a6c92b80..b925f6d651 100644
+--- a/libgcc/config/riscv/t-softfp32
++++ b/libgcc/config/riscv/t-softfp32
+@@ -15,29 +15,23 @@ softfp_truncations := tfsf tfdf
+ # Enable divide routines to make -mno-fdiv work.
+ softfp_extras += divsf3 divdf3
+ 
+ else
+ # !ABI_DOUBLE
+ 
+ softfp_float_modes := df tf
+ softfp_extensions := sfdf sftf dftf
+ softfp_truncations := dfsf tfsf tfdf
+ 
+-ifndef ABI_SINGLE
++# The bsg manycore libgcc keeps the single-precision soft-float routines
++# with ilp32f too (the sf mode includes divsf3).
+ softfp_float_modes += sf
+-else
+-# ABI_SINGLE
+-
+-# Enable divide routines to make -mno-fdiv work.
+-softfp_extras += divsf3
+-
+-endif
+ 
+ endif
+ 
+ softfp_extras += floatbitinttf fixtfbitint
+ 
+ else
+ # ABI_QUAD
+ 
+ # Enable divide routines to make -mno-fdiv work.
+ softfp_extras += divsf3 divdf3 divtf3
