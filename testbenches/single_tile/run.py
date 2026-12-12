@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random programs on one tile, each under many timing conditions.
 
-A random program (rv.py) runs on this tree's simulator under 5 to 17 timing conditions of the
+A random program (rv.py) runs on this tree's simulator under 5 to 18 timing conditions of the
 testbench: response latency, jitter, reordering, bursts, back-pressure, a cold icache, host
 traffic (including loads of the icache), interrupts. For every program:
   1. every run ends without an error, a failed assertion or a timeout, with credits and
@@ -75,6 +75,7 @@ def variants(mode, seed, d, g):
              ('cold',     [dm, '+lat=0', '+icache_words=0', '+reorder', '+jitter=6', '+burst=2', S]),
              ('hostio',   [dm, '+lat=2', '+jitter=3', '+events=' + ev, '+bp_rev=30', '+readback', S]),
              ('hostmix',  [dm, '+lat=0', '+burst=3', '+reorder', '+events=' + ev, '+icache_words=%d' % (4 * r.randrange(0, 60)), '+readback', S]),
+             ('icwin',    [dm, '+lat=1', '+jitter=3', '+events=' + ev, '+icwin', '+readback', S]),
              ('slow',     [dm, '+lat=60', '+jitter=40', '+reorder', S]),
              ('bp90',     [dm, '+lat=1', '+bp_fwd=90', S]),
              ('burst8',   [dm, '+lat=0', '+burst=8', '+reorder', '+jitter=20', S]),

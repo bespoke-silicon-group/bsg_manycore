@@ -3,7 +3,7 @@
 #
 #   make                  build this tree's simulator (build/new/sim)
 #   make test             random, cases and xinit (no xinit with SIM=vcs)
-#   make random [N=300]   N random programs in each of five modes, under 5 to 17 timing conditions each
+#   make random [N=300]   N random programs in each of five modes, under 5 to 18 timing conditions each
 #   make cases            146 directed cases
 #   make xinit            the same output from zeros and from random initial values (Verilator only)
 #   REF=<git revision>    also build that revision's RTL: it must print what this tree prints

@@ -8,6 +8,7 @@
 // plusargs:
 //   +prog=<hex>         instruction words, one per line (word 0 at PC 0)
 //   +icache_words=<n>   load only the first n words into the icache (default: all); +nopad: no block padding
+//   +icwin              load the icache through the window (stores to EPA 0x2000 + PC), as a tile can
 //   +pc_init=<n>        pc_init_val CSR (word address), default: not written (0)
 //   +dmem=<hex>         preload DMEM words 0.. through host stores
 //   +dram=<hex>         preload the memory model at EVA +dram_base (default 81000000)
@@ -528,7 +529,9 @@ module tile_tb
     p.x_cord = my_gx;
     host_q.push_back(p);
     host_req_cnt++;
+    // a store through the window writes the word at PC = slot
     if (ic_load_kind(epa) == e_ic_pc) ic_may_hold(epa[0+:pc_width_lp], data);
+    if (ic_load_kind(epa) == e_ic_slot) ic_may_hold(epa[0+:lg_ic_entries_lp], data);
     host_ic_kind.push_back(e_ic_none); host_ic_a.push_back('0); host_ic_exp.push_back('0);
   endtask
 
@@ -659,7 +662,7 @@ module tile_tb
     if (!$test$plusargs("nopad"))
       nload = ((nload + icache_block_size_in_words_p - 1) / icache_block_size_in_words_p) * icache_block_size_in_words_p;
     for (int i = 0; i < nload; i++)
-      host_store((1 << pc_width_lp) | i, (i < nprog) ? prog[i] : 32'h0000_0013);
+      host_store($test$plusargs("icwin") ? (ic_window_lp | i) : ((1 << pc_width_lp) | i), (i < nprog) ? prog[i] : 32'h0000_0013);
     // Give every icache line that was not loaded a tag no test PC uses (0xfff), as a careful loader would.
     // (The icache has no valid bits; Verilator's zero-initialized tags would otherwise "hit" for tag 0.)
     if (icache_words >= 0 && !$test$plusargs("noinval"))

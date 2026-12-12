@@ -26,18 +26,20 @@ Everything is written to `build/`.
 - **`make random`** (`run.py`). `rv.py` generates RV32IMAF programs: integer and FP
   arithmetic, local and remote loads and stores, AMOs, LR, fences, CSR accesses, FDIV,
   branches, calls and loops, and in two of the five modes trace and remote interrupts, also
-  nested. Each program runs under 5 to 17 timing conditions. Every run must end without an
+  nested. Each program runs under 5 to 18 timing conditions. Every run must end without an
   error, a failed assertion or a timeout, with no credit outstanding and both scoreboards
   empty, and the registers and memory that the program dumps at its end must be the same
-  under every timing condition. Two of the conditions also load words from the icache while
-  the program runs, and read back the whole program from the icache before it starts.
-- **`make cases`** (`cases.py`). 213 directed programs for situations that random programs
+  under every timing condition. Three of the conditions also load words from the icache while
+  the program runs, and read back the whole program from the icache before it starts; one of
+  them loads the program through the window that tiles use.
+- **`make cases`** (`cases.py`). 215 directed programs for situations that random programs
   rarely reach: a remote interrupt arriving in each of 128 consecutive cycles, the trace
   interrupt enabled by a CSR instruction that waits for a slow load, an icache that starts
   empty and refills slowly, a line of code rewritten by the host under the running core, a
   freeze in mid-stream, a credit limit of 1 under back-pressure, icache loads by the host in
   each of 64 consecutive cycles, a program that reads its own icache through the window that
-  tiles use. Each has an expected result.
+  tiles use, a program loaded and a line rewritten through that window. Each has an expected
+  result.
 - **`make xinit`** (`xinit.py`, Verilator only). The runs are repeated from random initial
   values instead of zeros and must print the same, cycle for cycle. A result that depends on
   a variable nobody initialized can differ from one simulator to the next. A four-state

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed cases for the single-tile testbench.
 
-213 small programs. Each runs a stream of "integer instruction, then FP instruction"
+215 small programs. Each runs a stream of "integer instruction, then FP instruction"
 sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs rarely reach:
   irq-72 .. irq-199   a remote interrupt arrives in each of 128 consecutive cycles of the
                       stream; exactly one is taken and mret returns to the recorded mepc
@@ -19,6 +19,8 @@ sequences (addi x10,x10,1; fadd.s f1,f1,f2) in a situation that random programs 
   icread-self         the program reads its own icache through the window, by its global EVA
   icread-cold         an empty icache with slow refills, and icache loads every 5 cycles
   icread-live         live-line, with icache loads of the line before, during and after its rewrite
+  icwin-load          the host loads the program through the window and reads it back
+  icwin-live          icread-live through the window: stores of the line and loads of its slots
 Every run must end cleanly (as in run.py) and leave the expected value in f1, and all
 simulators given must leave the same final state. With --ref, that simulator must also print
 exactly what this tree prints.
@@ -116,6 +118,8 @@ def specifications():
         [(t, 1, ICACHE_EPA + (t * 7) % 160, 0) for t in range(0, 3000, 5)]
     yield 'live', 'icread-live', ['+lat=3', '+readback'], 0, []
     yield 'self', 'icread-self', ['+lat=4'], 0, []
+    yield 'dense', 'icwin-load', ['+lat=4', '+icwin', '+readback'], 0, []
+    yield 'live', 'icwin-live', ['+lat=3', '+icwin', '+readback'], 0, []
 
 # f1 at the end: 1.0 plus one for every fadd.s of the stream
 EXPECTED_F1 = {'live': '40000000', 'trace': '41880000'}   # 2.0, 17.0; all others 65.0
@@ -133,11 +137,13 @@ def generate(root):
         if kind == 'live':
             at = p.labels['changed']
             words = [rv.I(rv.OPI, 0, 10, 10, 1), rv.R(rv.OPFP, 0, 0, 1, 1, 2), rv.NOP, rv.J(0, 4 * (p.labels['back'] - at - 3))]
-            # the host replaces all four words in order, then tells the program through DMEM
-            events = [(120 + i * 4, 0, ICACHE_EPA + at + i, w) for i, w in enumerate(words)]
+            # the host replaces all four words in order, then tells the program through DMEM;
+            # by PC, or through the window, where slot = PC below the icache size
+            ic = ICACHE_WINDOW if tag.startswith('icwin') else ICACHE_EPA
+            events = [(120 + i * 4, 0, ic + at + i, w) for i, w in enumerate(words)]
             events.append((150, 0, 512, 1))
-            if tag == 'icread-live':
-                events = sorted(events + [(t, 1, ICACHE_EPA + at + (t % 4), 0) for t in range(100, 170, 3)])
+            if tag in ('icread-live', 'icwin-live'):
+                events = sorted(events + [(t, 1, ic + at + (t % 4), 0) for t in range(100, 170, 3)])
         want = []
         if kind == 'self':
             w = p.words(); b = p.labels['selfbr']

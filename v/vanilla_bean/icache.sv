@@ -15,10 +15,11 @@
  *  matches supplies the instruction. One way is the direct-mapped cache.
  *
  *  There are no valid bits: the loader writes every slot before the tile
- *  leaves reset, to the way named by the low tag bits. Network writes are for
- *  initialization only. A refill goes to the way named by a 7-bit LFSR that
- *  advances once per refill; its period, 127, is prime, so blocks that fit in
- *  a set cannot lock into evicting each other.
+ *  leaves reset, to the way named by the low tag bits. A network write while
+ *  the tile runs goes there too, so its block must not be one that a refill
+ *  has put in another way: it would hit in both. A refill goes to the way
+ *  named by a 7-bit LFSR that advances once per refill; its period, 127, is
+ *  prime, so blocks that fit in a set cannot lock into evicting each other.
  *
  *  The network can read the icache as well as write it. A read returns the
  *  word at a PC as it was written, with bits [1:0] = 2'b11, or 0 if no way

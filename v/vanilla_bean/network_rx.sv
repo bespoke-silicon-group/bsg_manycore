@@ -94,13 +94,18 @@ module network_rx
   // 2'b11), or 0 if the icache holds another block there.
   wire is_icache_addr = addr_i[pc_width_lp] & (addr_i[addr_width_p-1:pc_width_lp+1] == '0);
 
-  // icache window, for tiles: their EVAs reach 14 bits of EPA. Loads only.
+  // icache window, for tiles: their EVAs reach 14 bits of EPA.
   // EPA = 0000_0000_0010_0s??_????_???? (word addr; ? = icache slot, the PC bits below the tag)
-  // s=0: the word in that slot as it was stored
-  // s=1: the PC (byte address) of that word
-  // Loads of the icache return the whole word, whatever the load size.
+  // s=0: the word in that slot as it was stored. A store writes the word at PC = slot, which
+  //      the loader puts in that slot: the first icache_entries_p words of the program.
+  // s=1: the PC (byte address) of that word. Loads only.
+  // Loads of the icache return the whole word, whatever the load size, and stores write it.
+  // As for every icache write, the words of a block go in order, with no refill of this tile
+  // between them: freeze it first, as the loader does, with no refill outstanding. A refill
+  // may have put the block of that PC in another way; a store does not remove that copy.
   localparam icache_window_epa_lp = 'h2000;
   wire is_icache_window_addr = (addr_i >> (icache_addr_width_lp+1)) == (icache_window_epa_lp >> (icache_addr_width_lp+1));
+  wire is_icache_window_word_addr = is_icache_window_addr & ~addr_i[icache_addr_width_lp];
 
   wire is_csr_addr = addr_i[epa_word_addr_width_gp-1]
     & (addr_i[addr_width_p-1:epa_word_addr_width_gp] == '0);
@@ -216,7 +221,9 @@ module network_rx
     icache_read_o = is_icache_window_addr
       ? (addr_i[icache_addr_width_lp] ? e_icache_read_slot_pc : e_icache_read_slot)
       : e_icache_read_pc;
-    icache_pc_o = addr_i[0+:pc_width_lp];
+    icache_pc_o = is_icache_window_addr
+      ? pc_width_lp'(addr_i[0+:icache_addr_width_lp])
+      : addr_i[0+:pc_width_lp];
     icache_instr_o = data_i;
     
     remote_interrupt_clear_o = 1'b0;
@@ -237,7 +244,7 @@ module network_rx
           yumi_o = remote_dmem_yumi_i;
           send_zero_n = remote_dmem_yumi_i;
         end
-        else if (is_icache_addr) begin
+        else if (is_icache_addr | is_icache_window_word_addr) begin
           icache_v_o = 1'b1;
           yumi_o = icache_yumi_i;
           send_zero_n = icache_yumi_i;
@@ -414,7 +421,7 @@ module network_rx
 
   assign is_valid_csr_addr = is_csr_addr & 
     (is_freeze_addr | is_tgo_x_addr | is_tgo_y_addr | is_pc_init_val_addr);
-  assign is_invalid_addr = ~(is_dmem_addr | is_icache_addr | (is_icache_window_addr & ~w_i)
+  assign is_invalid_addr = ~(is_dmem_addr | is_icache_addr | (is_icache_window_addr & ~(w_i & addr_i[icache_addr_width_lp]))
     | is_valid_csr_addr | is_remote_interrupt_addr);
 
   initial begin
