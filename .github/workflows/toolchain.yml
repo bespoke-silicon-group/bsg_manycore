@@ -27,7 +27,7 @@ jobs:
         include:
           # The last commit that builds GCC 9.2 (bsg riscv-gnu-toolchain fork)
           - gcc: '9'
-            ref: ba5a64555ab2c07f0332f37d279aecc587e4b5a9
+            ref: c2abd845768446b48ce8066cb515bb5c9bbf74c1
     name: gcc ${{ matrix.gcc }} (${{ matrix.platform.name }})
     runs-on: ${{ matrix.platform.runner }}
     container: ${{ matrix.platform.container }}
