@@ -69,7 +69,8 @@ BEEBS_LDFLAGS = "-t -T $(LINK_SCRIPT) -march=$(ARCH_OP) -nostartfiles -ffast-mat
 								 $(RISCV_LINK_SYMS) \
 								 -I$(BEEBS_DIR)/support \
 								 $(COMMON_SRCS) \
-								 -L$(RUN_DIR) -l:$(BSG_MANYCORE_LIB)"
+								 -L$(RUN_DIR) -l:$(BSG_MANYCORE_LIB) \
+								 -Wl,--start-group -lc -lgloss_dramfs -lgcc -Wl,--end-group"
 
 configure: beebs.configure.touchfile
 

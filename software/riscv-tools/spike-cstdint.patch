@@ -1,0 +1,27 @@
+Subject: [PATCH] Add missing cstdint include (GCC 13+)
+
+---
+ fesvr/device.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/fesvr/device.h b/fesvr/device.h
+index 1387b74..218d196 100644
+--- a/fesvr/device.h
++++ b/fesvr/device.h
+@@ -1,15 +1,16 @@
+ #ifndef _DEVICE_H
+ #define _DEVICE_H
+ 
+ #include <vector>
+ #include <queue>
++#include <cstdint>
+ #include <cstring>
+ #include <string>
+ #include <functional>
+ 
+ class memif_t;
+ 
+ class command_t
+ {
+  public:
+   typedef std::function<void(uint64_t)> callback_t;

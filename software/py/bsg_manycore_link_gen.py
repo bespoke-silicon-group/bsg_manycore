@@ -310,6 +310,19 @@ class bsg_manycore_link_gen:
     # heap start point: newlib's malloc uses this symbol
     sections += "_end = _bsg_dram_end_addr;\n"
 
+    # heap end point: libgloss-dramfs's _sbrk fails allocations past this.
+    # If the stack lives in DRAM it grows down from _sp, so stop the heap
+    # there; otherwise the heap may use the rest of DRAM.
+    _DRAM_VMA_START = 0x80000000
+    if self._sp >= _DRAM_VMA_START:
+      heap_end = self._sp
+    else:
+      heap_end = _DRAM_VMA_START + self._dram_size
+    # RV32: a full 2GB DRAM puts this at 0x1_0000_0000, which would truncate
+    # to 0 and make every allocation fail; clamp to the top of the space.
+    heap_end = min(heap_end, 0xfffffff0)
+    sections +="PROVIDE (__heap_end = 0x{0:08x});\n".format(heap_end)
+
     sections += "\n}\n"
 
     script = self._opening_comment + '\n'

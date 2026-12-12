@@ -134,9 +134,12 @@ SPMD_COMMON_OBJECTS += bsg_newlib_intf.o
 
 LFS_BLOCK_SIZE ?= 128
 LFS_BLOCK_COUNT ?= 64
+# Max simultaneously open fds, including stdin/stdout/stderr. Each entry is
+# ~96B of .bss; 20 matches the table size of the old bsg_newlib_dramfs.
+DRAMFS_MAX_FDS ?= 20
 
 lfs.c: $(IN_FILES)
-	$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/bin/dramfs_mklfs $(LFS_BLOCK_SIZE) $(LFS_BLOCK_COUNT) $(IN_FILES) > $@
+	$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/bin/dramfs_mklfs -n $(DRAMFS_MAX_FDS) $(LFS_BLOCK_SIZE) $(LFS_BLOCK_COUNT) $(IN_FILES) > $@
 endif
 
 # Manycore C library archiving rule
@@ -195,6 +198,12 @@ endif
 
 RISCV_LINK_OPTS += -march=$(ARCH_OP) -nostartfiles -ffast-math -lc -lm -lgcc -l:$(CRT_OBJ)\
                    -L $(BSG_MANYCORE_DIR)/software/spmd/common $(RISCV_LINK_EXTRA_OPTS)
+
+# Newlib syscalls and the DRAM filesystem come from libgloss-dramfs, which
+# depends on libc (and vice versa), so they are resolved as a group.
+ifeq ($(BSG_NEWLIB), 1)
+  RISCV_LINK_OPTS += -Wl,--start-group -lc -lgloss_dramfs -lgcc -Wl,--end-group
+endif
 
 RISCV_LINK_SYMS += -Wl,--defsym,bsg_group_size=$(bsg_group_size) \
                    -Wl,--defsym,_bsg_elf_dram_size=$(BSG_ELF_DRAM_SIZE) \
