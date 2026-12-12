@@ -31,29 +31,40 @@
 
 TARGET_ARCH       := rv32imaf
 TARGET_ABI        := ilp32f
-TARGET_CFLAGS     := '-fno-common'
+# -DSMALL_MEMORY shrinks newlib's malloc page size (as the old newlib fork's
+# configure.host did); nothing else in the target libraries uses it.
+TARGET_CFLAGS     := '-fno-common -DSMALL_MEMORY'
+# Newlib's small struct _reent, as the fork had (newlib-nano always has it).
+NEWLIB_FLAGS      := --enable-newlib-reent-small
 
 LLVM_REPO         := llvm-project
 LLVM_URL          := https://github.com/bespoke-silicon-group/$(LLVM_REPO)
 LLVM_VERSION      := hb-dev # 2c0472120c0c1a3b0b613099e9bc579cf02f6c1c
 
 TOOLCHAIN_REPO    := riscv-gnu-toolchain
-TOOLCHAIN_URL     := https://github.com/bespoke-silicon-group/$(TOOLCHAIN_REPO)
-TOOLCHAIN_VERSION := bsg_custom_git_modules # 656708846d723936eb5ba2648f6f919608a8ccaf
+TOOLCHAIN_URL     := https://github.com/riscv-collab/$(TOOLCHAIN_REPO)
+# Upstream release; its submodules pin GCC 16.1.0, binutils 2.47 and newlib
+# 4.6.0. Only those three are checked out.
+TOOLCHAIN_VERSION := 2026.12.08
+TOOLCHAIN_MODULES := gcc binutils newlib
+# The bsg changes to GCC: -mtune=bsg_vanilla_2020 (the vanilla core's pipeline
+# model), the __remote address space (bsg_attr_remote) and the single-precision
+# soft-float routines in the ilp32f libgcc.
+GCC_PATCH         := $(abspath gcc-bsg-manycore.patch)
+# The isa spec before Zicsr and Zifencei were split out of I, so
+# -march=rv32imaf still allows CSR instructions and fence.i.
+TARGET_ISA_SPEC   := 2.2
 
 DEPENDS_DIR       := depends
-
-# Upstream newlib replaces the bsg_newlib_dramfs fork that the toolchain repo
-# pins as its riscv-newlib submodule. 3.1.0 is the release that fork is based
-# on; the DRAM filesystem now comes from libgloss-dramfs instead.
-NEWLIB_URL        := https://sourceware.org/git/newlib-cygwin.git
-NEWLIB_TAG        := newlib-3.1.0
-TOOLCHAIN_NEWLIB_PATCH := $(abspath riscv-gnu-toolchain-newlib-small.patch)
 
 LIBGLOSS_DRAMFS_REPO    := libgloss-dramfs
 LIBGLOSS_DRAMFS_URL     ?= https://github.com/black-parrot-sdk/$(LIBGLOSS_DRAMFS_REPO).git
 # littlefs v2 from upstream, with mkdir()/rmdir() (black-parrot-sdk/libgloss-dramfs#1)
 LIBGLOSS_DRAMFS_VERSION ?= bd3692efdf2e5cfd2f2b20f2b1b5eca37d6ce3aa
+# The toolchain is built for riscv32-unknown-elf: config.sub no longer
+# accepts an "elf-dramfs" OS. The riscv32-unknown-elf-dramfs-* tool names and
+# sysroot directory that the manycore software uses are links to it.
+GNU_TUPLE               := riscv32-unknown-elf
 NEWLIB_TUPLE            := riscv32-unknown-elf-dramfs
 
 SPIKE_REPO        := riscv-isa-sim
@@ -62,9 +73,6 @@ SPIKE_PATCH       := spike.patch
 SPIKE_GCC_PATCH   := spike-gcc.patch
 SPIKE_CSTDINT_PATCH := spike-cstdint.patch
 SPIKE_TAG         := v1.1.0
-BINUTILS_ZLIB_PATCH := $(abspath binutils-zlib-modern-macos.patch)
-GCC_LIBCXX_PATCH     := $(abspath gcc-modern-libcxx-safe-ctype.patch)
-GCC_ARM64_HOST_PATCH := $(abspath gcc-arm64-darwin-host-hooks.patch)
 
 # How many thread you want to use compiling tools
 UNAME := $(shell uname)
@@ -156,21 +164,9 @@ $(TOOLCHAIN_REPO):
 		echo "riscv-gnu-toolchain already cloned, reusing"
 
 checkout-riscv-gnu-tools: $(TOOLCHAIN_REPO)
-	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-binutils
-	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-glibc
-	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-gcc
-	@if [ ! -e $(TOOLCHAIN_REPO)/riscv-newlib/.git ]; then \
-		echo "Cloning upstream newlib $(NEWLIB_TAG)..."; \
-		rm -rf $(TOOLCHAIN_REPO)/riscv-newlib; \
-		git clone --depth 1 -b $(NEWLIB_TAG) $(NEWLIB_URL) $(TOOLCHAIN_REPO)/riscv-newlib; \
-	fi
-	@$(call patch_if_new,$(TOOLCHAIN_REPO),$(TOOLCHAIN_NEWLIB_PATCH))
-	cd $(TOOLCHAIN_REPO) && $(CHECK_PATCH) $(TOOLCHAIN_NEWLIB_PATCH)
-ifeq ($(UNAME),Darwin)
-	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-binutils,$(BINUTILS_ZLIB_PATCH))
-	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-gcc,$(GCC_LIBCXX_PATCH))
-	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-gcc,$(GCC_ARM64_HOST_PATCH))
-endif
+	cd $(TOOLCHAIN_REPO) && git submodule update --init --depth 1 $(TOOLCHAIN_MODULES)
+	@$(call patch_if_new,$(TOOLCHAIN_REPO)/gcc,$(GCC_PATCH))
+	cd $(TOOLCHAIN_REPO)/gcc && $(CHECK_PATCH) $(GCC_PATCH)
 
 # Moves an existing clone to LIBGLOSS_DRAMFS_VERSION too, so changing the
 # version takes effect on the next build-libgloss-dramfs. The submodule sync
@@ -234,15 +230,31 @@ configure-riscv-gnu-tools:
 	@echo "Configuring toolchain..."
 	@echo "====================================="
 	cd $(TOOLCHAIN_REPO) && \
-		./configure --prefix=$(RISCV) --disable-linux --with-arch=$(TARGET_ARCH) --with-abi=$(TARGET_ABI) --disable-gdb --with-tune=bsg_vanilla_2020
+		./configure --prefix=$(RISCV) --disable-linux --with-arch=$(TARGET_ARCH) --with-abi=$(TARGET_ABI) \
+			--with-isa-spec=$(TARGET_ISA_SPEC) --disable-gdb --with-tune=bsg_vanilla_2020 \
+			--enable-strip
 
 build-riscv-gnu-tools: configure-riscv-gnu-tools
 	@echo "====================================="
 	@echo "Building toolchain..."
 	@echo "====================================="
-	$(MAKE) -C $(TOOLCHAIN_REPO) -j $(COMPILING_THREADS) CFLAGS_FOR_TARGET_EXTRA=$(TARGET_CFLAGS)
-	$(MAKE) -C $(TOOLCHAIN_REPO) install
+	# The compilers themselves are built without debug info, and installed
+	# stripped (--enable-strip): with debug info, GCC's build tree alone is
+	# over 4 GB.
+	CFLAGS=-O2 CXXFLAGS=-O2 \
+	$(MAKE) -C $(TOOLCHAIN_REPO) -j $(COMPILING_THREADS) CFLAGS_FOR_TARGET_EXTRA=$(TARGET_CFLAGS) \
+		NEWLIB_TARGET_FLAGS_EXTRA="$(NEWLIB_FLAGS)"
+	$(MAKE) install-dramfs-links
 	$(MAKE) build-libgloss-dramfs
+
+# riscv32-unknown-elf-dramfs-<tool> -> riscv32-unknown-elf-<tool>, and the
+# same for the sysroot directory.
+install-dramfs-links:
+	cd $(RISCV)/bin && for t in $(GNU_TUPLE)-*; do \
+		case $$t in $(NEWLIB_TUPLE)-*) continue;; esac; \
+		ln -sf $$t $(NEWLIB_TUPLE)-$${t#$(GNU_TUPLE)-}; \
+	done
+	ln -sfn $(GNU_TUPLE) $(RISCV)/$(NEWLIB_TUPLE)
 
 # Newlib syscalls + DRAM filesystem. Installed into the toolchain sysroot so
 # the headers (dramfs/, littlefs/), libgloss_dramfs.a and dramfs_mklfs land
@@ -254,8 +266,8 @@ build-libgloss-dramfs: checkout-libgloss-dramfs
 	@echo "====================================="
 	rm -rf $(LIBGLOSS_DRAMFS_REPO)/build
 	mkdir -p $(LIBGLOSS_DRAMFS_REPO)/build
-	# Modern config.sub rejects the "elf-dramfs" OS field, so configure for
-	# the plain elf triple and name the -dramfs- tools explicitly.
+	# config.sub rejects the "elf-dramfs" OS field, so configure for the
+	# plain elf triple and name the -dramfs- tools explicitly.
 	# configure links a test program, which fails once a previous build has
 	# installed dramfs as libgloss.a (below): it needs symbols that only a
 	# dramfs linker script defines. -nostdlib keeps libgloss out of that link.
