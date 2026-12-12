@@ -43,15 +43,28 @@ TOOLCHAIN_VERSION := bsg_custom_git_modules # 656708846d723936eb5ba2648f6f919608
 
 DEPENDS_DIR       := depends
 
+# Upstream newlib replaces the bsg_newlib_dramfs fork that the toolchain repo
+# pins as its riscv-newlib submodule. 3.1.0 is the release that fork is based
+# on; the DRAM filesystem now comes from libgloss-dramfs instead.
+NEWLIB_URL        := https://sourceware.org/git/newlib-cygwin.git
+NEWLIB_TAG        := newlib-3.1.0
+TOOLCHAIN_NEWLIB_PATCH := $(abspath riscv-gnu-toolchain-newlib-small.patch)
+
+LIBGLOSS_DRAMFS_REPO    := libgloss-dramfs
+LIBGLOSS_DRAMFS_URL     ?= https://github.com/black-parrot-sdk/$(LIBGLOSS_DRAMFS_REPO).git
+# littlefs v2 from upstream, with mkdir()/rmdir() (black-parrot-sdk/libgloss-dramfs#1)
+LIBGLOSS_DRAMFS_VERSION ?= bd3692efdf2e5cfd2f2b20f2b1b5eca37d6ce3aa
+NEWLIB_TUPLE            := riscv32-unknown-elf-dramfs
+
 SPIKE_REPO        := riscv-isa-sim
 SPIKE_URL         := https://github.com/riscv/riscv-isa-sim.git
 SPIKE_PATCH       := spike.patch
 SPIKE_GCC_PATCH   := spike-gcc.patch
+SPIKE_CSTDINT_PATCH := spike-cstdint.patch
 SPIKE_TAG         := v1.1.0
 BINUTILS_ZLIB_PATCH := $(abspath binutils-zlib-modern-macos.patch)
 GCC_LIBCXX_PATCH     := $(abspath gcc-modern-libcxx-safe-ctype.patch)
 GCC_ARM64_HOST_PATCH := $(abspath gcc-arm64-darwin-host-hooks.patch)
-NEWLIB_DRAMFS_PATCH  := $(abspath newlib-dramfs-modern-clang.patch)
 
 # How many thread you want to use compiling tools
 UNAME := $(shell uname)
@@ -146,13 +159,34 @@ checkout-riscv-gnu-tools: $(TOOLCHAIN_REPO)
 	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-binutils
 	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-glibc
 	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-gcc
-	cd $(TOOLCHAIN_REPO) && git submodule update --init --checkout riscv-newlib
+	@if [ ! -e $(TOOLCHAIN_REPO)/riscv-newlib/.git ]; then \
+		echo "Cloning upstream newlib $(NEWLIB_TAG)..."; \
+		rm -rf $(TOOLCHAIN_REPO)/riscv-newlib; \
+		git clone --depth 1 -b $(NEWLIB_TAG) $(NEWLIB_URL) $(TOOLCHAIN_REPO)/riscv-newlib; \
+	fi
+	@$(call patch_if_new,$(TOOLCHAIN_REPO),$(TOOLCHAIN_NEWLIB_PATCH))
+	cd $(TOOLCHAIN_REPO) && $(CHECK_PATCH) $(TOOLCHAIN_NEWLIB_PATCH)
 ifeq ($(UNAME),Darwin)
 	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-binutils,$(BINUTILS_ZLIB_PATCH))
 	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-gcc,$(GCC_LIBCXX_PATCH))
 	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-gcc,$(GCC_ARM64_HOST_PATCH))
-	@$(call patch_if_new,$(TOOLCHAIN_REPO)/riscv-newlib,$(NEWLIB_DRAMFS_PATCH))
 endif
+
+# Moves an existing clone to LIBGLOSS_DRAMFS_VERSION too, so changing the
+# version takes effect on the next build-libgloss-dramfs. The submodule sync
+# picks up a littlefs URL that changed between versions.
+checkout-libgloss-dramfs: | $(LIBGLOSS_DRAMFS_REPO)
+	cd $(LIBGLOSS_DRAMFS_REPO) && \
+		{ git cat-file -e $(LIBGLOSS_DRAMFS_VERSION)^{commit} 2>/dev/null || git fetch origin; } && \
+		git checkout $(LIBGLOSS_DRAMFS_VERSION) && \
+		git submodule sync --recursive && \
+		git submodule update --init --recursive
+
+$(LIBGLOSS_DRAMFS_REPO):
+	@echo "====================================="
+	@echo "Cloning libgloss-dramfs repo..."
+	@echo "====================================="
+	git clone $(LIBGLOSS_DRAMFS_URL) $(LIBGLOSS_DRAMFS_REPO)
 
 checkout-llvm: | $(LLVM_REPO)
 $(LLVM_REPO):
@@ -164,6 +198,7 @@ $(LLVM_REPO):
 
 checkout-repos:
 	$(MAKE) checkout-riscv-gnu-tools
+	$(MAKE) checkout-libgloss-dramfs
 	$(MAKE) checkout-llvm
 
 checkout-spike: | $(SPIKE_REPO)
@@ -175,6 +210,7 @@ $(SPIKE_REPO):
 		echo "riscv-isa-sim already cloned, reusing"
 	@$(call patch_if_new,$(SPIKE_REPO),$(abspath $(SPIKE_PATCH)))
 	@$(call patch_if_new,$(SPIKE_REPO),$(abspath $(SPIKE_GCC_PATCH)))
+	@$(call patch_if_new,$(SPIKE_REPO),$(abspath $(SPIKE_CSTDINT_PATCH)))
 
 checkout-all: 
 	$(MAKE) checkout-deps
@@ -206,6 +242,35 @@ build-riscv-gnu-tools: configure-riscv-gnu-tools
 	@echo "====================================="
 	$(MAKE) -C $(TOOLCHAIN_REPO) -j $(COMPILING_THREADS) CFLAGS_FOR_TARGET_EXTRA=$(TARGET_CFLAGS)
 	$(MAKE) -C $(TOOLCHAIN_REPO) install
+	$(MAKE) build-libgloss-dramfs
+
+# Newlib syscalls + DRAM filesystem. Installed into the toolchain sysroot so
+# the headers (dramfs/, littlefs/), libgloss_dramfs.a and dramfs_mklfs land
+# where the compiler and Makefile.builddefs already look.
+build-libgloss-dramfs: PATH:=$(RISCV_BIN_DIR):$(PATH)
+build-libgloss-dramfs: checkout-libgloss-dramfs
+	@echo "====================================="
+	@echo "Building $(LIBGLOSS_DRAMFS_REPO)..."
+	@echo "====================================="
+	rm -rf $(LIBGLOSS_DRAMFS_REPO)/build
+	mkdir -p $(LIBGLOSS_DRAMFS_REPO)/build
+	# Modern config.sub rejects the "elf-dramfs" OS field, so configure for
+	# the plain elf triple and name the -dramfs- tools explicitly.
+	# configure links a test program, which fails once a previous build has
+	# installed dramfs as libgloss.a (below): it needs symbols that only a
+	# dramfs linker script defines. -nostdlib keeps libgloss out of that link.
+	cd $(LIBGLOSS_DRAMFS_REPO)/build && \
+		../configure --prefix=$(RISCV)/$(NEWLIB_TUPLE) --host=riscv32-unknown-elf \
+			CC=$(NEWLIB_TUPLE)-gcc AR=$(NEWLIB_TUPLE)-ar \
+			LD=$(NEWLIB_TUPLE)-ld SIZE=$(NEWLIB_TUPLE)-size \
+			LDFLAGS=-nostdlib
+	$(MAKE) -C $(LIBGLOSS_DRAMFS_REPO)/build -j1 all install
+	# gcc's default link spec always adds -lgloss. Point it at dramfs (as the
+	# old newlib fork did) instead of upstream newlib's riscv libgloss, whose
+	# ecall-based syscalls (access, getcwd, ...) the manycore cannot service;
+	# a syscall dramfs lacks is then a link error rather than a runtime trap.
+	cp $(RISCV)/$(NEWLIB_TUPLE)/lib/libgloss_dramfs.a $(RISCV)/$(NEWLIB_TUPLE)/lib/libgloss.a
+	cp $(RISCV)/$(NEWLIB_TUPLE)/lib/libgloss_dramfs.a $(RISCV)/$(NEWLIB_TUPLE)/lib/libgloss_nano.a
 
 install-gcc: checkout-riscv-gnu-tools
 	$(MAKE) build-riscv-gnu-tools
@@ -247,6 +312,7 @@ install-clean:
 clean-builds:
 	rm -rf $(DEPENDS_DIR)
 	rm -rf $(TOOLCHAIN_REPO)
+	rm -rf $(LIBGLOSS_DRAMFS_REPO)
 	rm -rf $(LLVM_REPO)
 	rm -rf $(SPIKE_REPO)
 

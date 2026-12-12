@@ -1,5 +1,5 @@
 #include <stdlib.h>
-#include <machine/dramfs_fs.h>
+#include <dramfs/dramfs_intf.h>
 
 #include "bsg_manycore.h"
 #include "bsg_set_tile_x_y.h"
@@ -15,10 +15,9 @@ void dramfs_init(void) {
     bsg_set_tile_x_y();
   #endif
 
-  // Init file system
-  if(dramfs_fs_init() < 0) {
-    exit(EXIT_FAILURE);
-  }
+  // The filesystem is not mounted here: crt.S does not run the constructors,
+  // and open(), stat() and the other path calls mount it on first use, so a
+  // program that never touches a file does not pay for the mount.
 }
 
 void dramfs_exit(int exit_status) {
@@ -37,7 +36,7 @@ void dramfs_exit(int exit_status) {
   }
 }
 
-void dramfs_sendchar(char ch) {
+void dramfs_sendchar(int ch) {
   #ifdef __spike__
     replace_spike_call(putchar, ch);
   #else
