@@ -53,7 +53,8 @@ TOOLCHAIN_NEWLIB_PATCH := $(abspath riscv-gnu-toolchain-newlib-small.patch)
 LIBGLOSS_DRAMFS_REPO    := libgloss-dramfs
 LIBGLOSS_DRAMFS_URL     ?= https://github.com/black-parrot-sdk/$(LIBGLOSS_DRAMFS_REPO).git
 # littlefs v2 from upstream, with mkdir()/rmdir() (black-parrot-sdk/libgloss-dramfs#1)
-LIBGLOSS_DRAMFS_VERSION ?= bd3692efdf2e5cfd2f2b20f2b1b5eca37d6ce3aa
+# and an install that works with BSD install on macOS (#3)
+LIBGLOSS_DRAMFS_VERSION ?= 255d1d28d244387acdd0654de198f9a49b81aa55
 NEWLIB_TUPLE            := riscv32-unknown-elf-dramfs
 
 SPIKE_REPO        := riscv-isa-sim
