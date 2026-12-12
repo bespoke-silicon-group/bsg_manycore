@@ -281,7 +281,7 @@ index dd029c7041..b205d96113 100644
  extern void riscv_expand_usadd (rtx, rtx, rtx);
  extern void riscv_expand_ssadd (rtx, rtx, rtx);
 diff --git a/gcc/config/riscv/riscv.cc b/gcc/config/riscv/riscv.cc
-index 8a39c791c2..1f95591b25 100644
+index 8a39c791c2..4d50aaf692 100644
 --- a/gcc/config/riscv/riscv.cc
 +++ b/gcc/config/riscv/riscv.cc
 @@ -681,20 +681,45 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
@@ -330,7 +330,48 @@ index 8a39c791c2..1f95591b25 100644
    1,						/* issue_rate */
    1,						/* branch_cost */
    2,						/* memory_cost */
-@@ -16534,21 +16559,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+@@ -12323,20 +12348,40 @@ riscv_override_options_internal (struct gcc_options *opts)
+ 
+   if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
+       && cpu->tune_param->slow_unaligned_access)
+     opts->x_target_flags |= MASK_STRICT_ALIGN;
+ 
+   /* If the user hasn't specified a branch cost, use the processor's
+      default.  */
+   if (opts->x_riscv_branch_cost == 0)
+     opts->x_riscv_branch_cost = tune_param->branch_cost;
+ 
++  /* GCC 10 lowered -O2's inlining limits, which cost the vanilla core
++     cycles: a call with a constant argument that is no longer inlined
++     keeps, for example, its slow remu instead of an andi.  Keep GCC 9's -O2
++     limits, which are -O3's, unless the user set them.  */
++  if (riscv_microarchitecture == bsg_vanilla_2020 && !opts->x_optimize_size)
++    {
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   param_max_inline_insns_auto,
++			   MAX (opts->x_param_max_inline_insns_auto, 30));
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   param_max_inline_insns_single,
++			   MAX (opts->x_param_max_inline_insns_single, 200));
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   param_early_inlining_insns,
++			   MAX (opts->x_param_early_inlining_insns, 14));
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   param_inline_min_speedup,
++			   MIN (opts->x_param_inline_min_speedup, 15));
++    }
++
+   /* FIXME: We don't allow TARGET_MIN_VLEN > 4096 since the datatypes of
+      both GET_MODE_SIZE and GET_MODE_BITSIZE are poly_uint16.
+ 
+      We can only allow TARGET_MIN_VLEN * 8 (LMUL) < 65535.  */
+   if (TARGET_MIN_VLEN_OPTS (opts) > 4096)
+     sorry ("Current RISC-V GCC does not support VLEN greater than 4096bit for "
+ 	   "'V' Extension");
+ 
+   /* FIXME: We don't support RVV in big-endian for now, we may enable RVV with
+      big-endian after finishing full coverage testing.  */
+@@ -16534,21 +16579,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
        && addr.type == ADDRESS_REG)
      {
        if (TARGET_XMIPSCBOP)
