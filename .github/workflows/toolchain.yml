@@ -1,0 +1,64 @@
+# Builds the RISC-V GNU toolchain (software/riscv-tools) on Linux and macOS,
+# for the current GCC and for GCC 9, the toolchain before the upgrade.
+name: toolchain
+
+on:
+  push:
+    paths:
+      - 'software/riscv-tools/**'
+      - '.github/workflows/toolchain.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        gcc: [latest, '9']
+        include:
+          # The last commit that builds GCC 9.2 (bsg riscv-gnu-toolchain fork)
+          - gcc: '9'
+            ref: ba5a64555ab2c07f0332f37d279aecc587e4b5a9
+    name: gcc ${{ matrix.gcc }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake autotools-dev bc bison \
+            build-essential curl flex gawk gperf libexpat-dev libgmp-dev \
+            libmpc-dev libmpfr-dev libtool patchutils python3 texinfo wget \
+            zlib1g-dev
+          echo "MAKE=make" >> "$GITHUB_ENV"
+          echo "JOBS=$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install bison expat flex flock gawk gmp gnu-sed isl libmpc \
+            m4 make mpfr texinfo wget zlib
+          echo "MAKE=gmake" >> "$GITHUB_ENV"
+          echo "JOBS=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: software/riscv-tools
+        run: |
+          $MAKE checkout-deps build-deps
+          $MAKE install-gcc COMPILING_THREADS=$JOBS
+
+      - name: Check the compiler
+        working-directory: software/riscv-tools
+        run: |
+          gcc=riscv-install/bin/riscv32-unknown-elf-dramfs-gcc
+          $gcc --version
+          # -mtune=bsg_vanilla_2020 is the default; __remote comes with it
+          printf 'int f(int __remote *p) { return p[1]; }\n' |
+            $gcc -O2 -x c -c -o /dev/null -
+          ls riscv-install/riscv32-unknown-elf-dramfs/lib/libgloss_dramfs.a
