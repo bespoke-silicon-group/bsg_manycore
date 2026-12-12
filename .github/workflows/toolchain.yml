@@ -59,8 +59,10 @@ jobs:
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install bison expat flex flock gawk gmp gnu-sed isl libmpc \
-            m4 make mpfr texinfo wget zlib
+          # autoconf/automake: newlib's libgloss reruns autoconf when a
+          # checkout leaves configure older than configure.in
+          brew install autoconf automake bison expat flex flock gawk gmp \
+            gnu-sed isl libmpc m4 make mpfr texinfo wget zlib
           echo "MAKE=gmake" >> "$GITHUB_ENV"
           echo "JOBS=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
 
