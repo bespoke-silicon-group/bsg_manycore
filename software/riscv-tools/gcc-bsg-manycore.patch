@@ -281,7 +281,7 @@ index dd029c7041..b205d96113 100644
  extern void riscv_expand_usadd (rtx, rtx, rtx);
  extern void riscv_expand_ssadd (rtx, rtx, rtx);
 diff --git a/gcc/config/riscv/riscv.cc b/gcc/config/riscv/riscv.cc
-index 8a39c791c2..fa4431e24e 100644
+index 8a39c791c2..6dfe7fade3 100644
 --- a/gcc/config/riscv/riscv.cc
 +++ b/gcc/config/riscv/riscv.cc
 @@ -681,20 +681,45 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
@@ -305,7 +305,7 @@ index 8a39c791c2..fa4431e24e 100644
 +  1,						/* issue_rate */
 +  3,						/* branch_cost */
 +  5,						/* memory_cost */
-+  2,						/* fmv_cost: far below a stack round trip */
++  6,						/* fmv_cost */
 +  true,						/* slow_unaligned_access */
 +  false,					/* vector_unaligned_access */
 +  false,					/* use_divmod_expansion */
@@ -314,7 +314,7 @@ index 8a39c791c2..fa4431e24e 100644
 +  false,					/* speculative_sched_vsetvl */
 +  RISCV_FUSE_NOTHING,                           /* fusible_ops */
 +  NULL,						/* vector cost */
-+  NULL,						/* function_align */
++  "16",						/* function_align: icache line */
 +  NULL,						/* jump_align */
 +  NULL,						/* loop_align */
 +  false,					/* prefer-agnostic.  */
@@ -330,7 +330,7 @@ index 8a39c791c2..fa4431e24e 100644
    1,						/* issue_rate */
    1,						/* branch_cost */
    2,						/* memory_cost */
-@@ -12323,20 +12348,63 @@ riscv_override_options_internal (struct gcc_options *opts)
+@@ -12323,20 +12348,71 @@ riscv_override_options_internal (struct gcc_options *opts)
  
    if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
        && cpu->tune_param->slow_unaligned_access)
@@ -384,6 +384,14 @@ index 8a39c791c2..fa4431e24e 100644
 +			     flag_tree_loop_vectorize, 0);
 +    }
 +
++  /* GCC 9's PRE moved a load done by the next loop iteration into the end
++     of the loop body when the loop exit does the load too; there it
++     overlaps with the loop body's other loads instead of stalling the
++     loop header, which matters for the vanilla core's DRAM loads.  */
++  if (riscv_microarchitecture == bsg_vanilla_2020 && !opts->x_optimize_size)
++    SET_OPTION_IF_UNSET (opts, &global_options_set,
++			 param_pre_hoist_loop_carried, 1);
++
    /* FIXME: We don't allow TARGET_MIN_VLEN > 4096 since the datatypes of
       both GET_MODE_SIZE and GET_MODE_BITSIZE are poly_uint16.
  
@@ -394,7 +402,7 @@ index 8a39c791c2..fa4431e24e 100644
  
    /* FIXME: We don't support RVV in big-endian for now, we may enable RVV with
       big-endian after finishing full coverage testing.  */
-@@ -16534,21 +16602,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+@@ -16534,21 +16610,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
        && addr.type == ADDRESS_REG)
      {
        if (TARGET_XMIPSCBOP)
@@ -525,6 +533,42 @@ index 3fe0ad0ccd..8b6e315ce6 100644
  (include "andes-45-series.md")
  (include "spacemit-x60.md")
 +(include "bsg-vanilla-2020.md")
+diff --git a/gcc/doc/params.texi b/gcc/doc/params.texi
+index 31b04688cf..c00d400f64 100644
+--- a/gcc/doc/params.texi
++++ b/gcc/doc/params.texi
+@@ -1023,20 +1023,31 @@ branches in the switch.
+ @item max-partial-antic-length
+ Maximum length of the partial antic set computed during the tree
+ partial redundancy elimination optimization (@option{-ftree-pre}) when
+ optimizing at @option{-O3} and above.  For some sorts of source code
+ the enhanced partial redundancy elimination optimization can run away,
+ consuming all of the memory available on the host machine.  This
+ parameter sets a limit on the length of the sets that are computed,
+ which prevents the runaway behavior.  Setting a value of 0 for
+ this parameter allows an unlimited set length.
+ 
++@paindex pre-hoist-loop-carried
++@item pre-hoist-loop-carried
++When set to 1, code hoisting in the tree partial redundancy elimination
++optimization (@option{-ftree-pre}, @option{-fcode-hoisting}) also hoists
++a load into a block that ends the loop body (whose other successor is
++the loop latch) when the loop exit does that load, and partial
++redundancy elimination then runs again so that the load of the next
++iteration in the loop header becomes redundant.  This starts the load
++of the next iteration earlier, at the same dynamic count of loads.
++The default is 0.
++
+ @paindex rpo-vn-max-loop-depth
+ @item rpo-vn-max-loop-depth
+ Maximum loop depth that is value-numbered optimistically.
+ When the limit hits the innermost
+ @var{rpo-vn-max-loop-depth} loops and the outermost loop in the
+ loop nest are value-numbered optimistically and the remaining ones not.
+ 
+ @paindex sccvn-max-alias-queries-per-access
+ @item sccvn-max-alias-queries-per-access
+ Maximum number of alias-oracle queries we perform when looking for
 diff --git a/gcc/doc/riscv-mtune.texi b/gcc/doc/riscv-mtune.texi
 index 6865bd6fbf..35a9a90a71 100644
 --- a/gcc/doc/riscv-mtune.texi
@@ -543,6 +587,1099 @@ index 6865bd6fbf..35a9a90a71 100644
 +@samp{bsg_vanilla_2020},
 +
  and all valid options for @option{-mcpu=}.
+diff --git a/gcc/ira.cc b/gcc/ira.cc
+index d65e1b97ed..f2195797d8 100644
+--- a/gcc/ira.cc
++++ b/gcc/ira.cc
+@@ -5094,75 +5094,185 @@ find_moveable_pseudos (void)
+ 
+   fix_reg_equiv_init ();
+   expand_reg_info ();
+   regstat_free_n_sets_and_refs ();
+   regstat_free_ri ();
+   regstat_init_n_sets_and_refs ();
+   regstat_compute_ri ();
+   free_dominance_info (CDI_DOMINATORS);
+ }
+ 
+-/* If SET pattern SET is an assignment from a hard register to a pseudo which
+-   is live at CALL_DOM (if non-NULL, otherwise this check is omitted), return
+-   the destination.  Otherwise return NULL.  */
++/* Return true if SET assigns a cheap integer constant to a pseudo that has
++   no other definition, so that the constant can be rematerialized in place
++   of the pseudo.  */
+ 
+-static rtx
+-interesting_dest_for_shprep_1 (rtx set, basic_block call_dom)
++static bool
++shprep_const_set_p (rtx set)
+ {
+   rtx src = SET_SRC (set);
+   rtx dest = SET_DEST (set);
+-  if (!REG_P (src) || !HARD_REGISTER_P (src)
+-      || !REG_P (dest) || HARD_REGISTER_P (dest)
++  return (CONST_INT_P (src)
++	  && REG_P (dest) && !HARD_REGISTER_P (dest)
++	  && DF_REG_DEF_COUNT (REGNO (dest)) == 1
++	  && set_src_cost (src, GET_MODE (dest), true) <= COSTS_N_INSNS (1));
++}
++
++/* Return true if INSN is a single set for which shprep_const_set_p holds.  */
++
++static bool
++shprep_const_insn_p (rtx_insn *insn)
++{
++  return (GET_CODE (PATTERN (insn)) == SET
++	  && shprep_const_set_p (PATTERN (insn)));
++}
++
++/* If SET pattern SET is an assignment from a hard register to a pseudo which
++   is live at CALL_DOM (if non-NULL, otherwise this check is omitted), return
++   the destination.  If ALLOW_CONST, also do so if SET is an assignment of a
++   cheap integer constant to a pseudo that has no other definition
++   (shprep_const_set_p).  Otherwise return NULL.  */
++
++static rtx
++interesting_dest_for_shprep_1 (rtx set, basic_block call_dom,
++			       bool allow_const)
++{
++  rtx src = SET_SRC (set);
++  rtx dest = SET_DEST (set);
++  if (!REG_P (dest) || HARD_REGISTER_P (dest)
+       || (call_dom && !bitmap_bit_p (df_get_live_in (call_dom), REGNO (dest))))
+     return NULL;
+-  return dest;
++  if (REG_P (src) && HARD_REGISTER_P (src))
++    return dest;
++  if (allow_const && shprep_const_set_p (set))
++    return dest;
++  return NULL;
+ }
+ 
+ /* If insn is interesting for parameter range-splitting shrink-wrapping
+    preparation, i.e. it is a single set from a hard register to a pseudo, which
+    is live at CALL_DOM (if non-NULL, otherwise this check is omitted), or a
+-   parallel statement with only one such statement, return the destination.
+-   Otherwise return NULL.  */
++   parallel statement with only one such statement, or a single set of a
++   cheap constant to a pseudo with no other definition, return the
++   destination.  Otherwise return NULL.  */
+ 
+ static rtx
+ interesting_dest_for_shprep (rtx_insn *insn, basic_block call_dom)
+ {
+   if (!INSN_P (insn))
+     return NULL;
+   rtx pat = PATTERN (insn);
+   if (GET_CODE (pat) == SET)
+-    return interesting_dest_for_shprep_1 (pat, call_dom);
++    return interesting_dest_for_shprep_1 (pat, call_dom, true);
+ 
+   if (GET_CODE (pat) != PARALLEL)
+     return NULL;
+   rtx ret = NULL;
+   for (int i = 0; i < XVECLEN (pat, 0); i++)
+     {
+       rtx sub = XVECEXP (pat, 0, i);
+       if (GET_CODE (sub) == USE || GET_CODE (sub) == CLOBBER)
+ 	continue;
+       if (GET_CODE (sub) != SET
+ 	  || side_effects_p (sub))
+ 	return NULL;
+-      rtx dest = interesting_dest_for_shprep_1 (sub, call_dom);
++      rtx dest = interesting_dest_for_shprep_1 (sub, call_dom, false);
+       if (dest && ret)
+ 	return NULL;
+       if (dest)
+ 	ret = dest;
+     }
+   return ret;
+ }
+ 
++/* Return true if INSN copies pseudo REG into a register.  */
++
++static bool
++shprep_copy_of_p (rtx_insn *insn, rtx reg)
++{
++  rtx pat = PATTERN (insn);
++  return (GET_CODE (pat) == SET
++	  && REG_P (SET_SRC (pat))
++	  && REGNO (SET_SRC (pat)) == REGNO (reg)
++	  && REG_P (SET_DEST (pat)));
++}
++
++/* Subroutine of split_live_ranges_for_shrink_wrap.  INSN in the first BB
++   sets a pseudo that has no other definition to a cheap constant, and the
++   pseudo is live at CALL_DOM.  Unless a use of the pseudo that is reachable
++   from a call (REACHABLE) is outside the region dominated by CALL_DOM, give
++   the uses in that region a new pseudo set to the constant at the start of
++   CALL_DOM, and record in COPIES the register copies of the pseudo, which
++   the caller makes load the constant directly.  Afterwards the original
++   pseudo is no longer live across calls, and copies like those CSE makes
++   of a constant in an early exit path do not tie it to other registers.
++   Every use still sees the same value.  Return true if INSN's pseudo is
++   split.  */
++
++static bool
++split_const_live_range_for_shrink_wrap
++  (rtx_insn *insn, basic_block call_dom, bitmap reachable,
++   vec<std::pair<rtx_insn *, rtx> > &copies)
++{
++  rtx dest = SET_DEST (PATTERN (insn));
++  rtx cst = SET_SRC (PATTERN (insn));
++  bool need_newreg = false, need_copies = false;
++  df_ref use, next;
++  for (use = DF_REG_USE_CHAIN (REGNO (dest)); use; use = DF_REF_NEXT_REG (use))
++    {
++      rtx_insn *uin = DF_REF_INSN (use);
++      if (DEBUG_INSN_P (uin))
++	continue;
++      basic_block ubb = BLOCK_FOR_INSN (uin);
++      bool in_region = (ubb == call_dom
++			|| dominated_by_p (CDI_DOMINATORS, ubb, call_dom));
++      if (shprep_copy_of_p (uin, dest))
++	need_copies |= in_region || bitmap_bit_p (reachable, ubb->index);
++      else if (in_region)
++	need_newreg = true;
++      else if (bitmap_bit_p (reachable, ubb->index))
++	return false;
++    }
++  if (!need_newreg && !need_copies)
++    return false;
++
++  rtx newreg = need_newreg ? ira_create_new_reg (dest) : NULL_RTX;
++  for (use = DF_REG_USE_CHAIN (REGNO (dest)); use; use = next)
++    {
++      rtx_insn *uin = DF_REF_INSN (use);
++      next = DF_REF_NEXT_REG (use);
++      basic_block ubb = BLOCK_FOR_INSN (uin);
++      if (NONDEBUG_INSN_P (uin) && shprep_copy_of_p (uin, dest))
++	copies.safe_push (std::make_pair (uin, cst));
++      else if (newreg
++	       && (ubb == call_dom
++		   || dominated_by_p (CDI_DOMINATORS, ubb, call_dom)))
++	validate_change (uin, DF_REF_REAL_LOC (use), newreg, true);
++    }
++  if (newreg)
++    emit_insn_after (gen_move_insn (newreg, cst), bb_note (call_dom));
++  if (dump_file)
++    {
++      fprintf (dump_file, "Split live-range of constant register ");
++      print_rtl_single (dump_file, dest);
++    }
++  return true;
++}
++
+ /* Split live ranges of pseudos that are loaded from hard registers in the
+    first BB in a BB that dominates all non-sibling call if such a BB can be
+-   found and is not in a loop.  Return true if the function has made any
+-   changes.  */
++   found and is not in a loop.  Do the same for pseudos that are set to a
++   cheap constant in the first BB and nowhere else, but rematerialize the
++   constant in that BB instead of copying the pseudo, so that a use of the
++   constant in the first BB (for instance by an early exit test) does not
++   need a call-saved register that the prologue must save; see
++   split_const_live_range_for_shrink_wrap.  Return true if the function has
++   made any changes.  */
+ 
+ static bool
+ split_live_ranges_for_shrink_wrap (void)
+ {
+   basic_block bb, call_dom = NULL;
+   basic_block first = single_succ (ENTRY_BLOCK_PTR_FOR_FN (cfun));
+   rtx_insn *insn, *last_interesting_insn = NULL;
+   auto_bitmap need_new, reachable;
+   vec<basic_block> queue;
+ 
+@@ -5205,20 +5315,27 @@ split_live_ranges_for_shrink_wrap (void)
+ 	  queue.quick_push (e->dest);
+     }
+   queue.release ();
+ 
+   FOR_BB_INSNS (first, insn)
+     {
+       rtx dest = interesting_dest_for_shprep (insn, NULL);
+       if (!dest)
+ 	continue;
+ 
++      /* Constants do not decide where to split; see below.  */
++      if (shprep_const_insn_p (insn))
++	{
++	  last_interesting_insn = insn;
++	  continue;
++	}
++
+       if (DF_REG_DEF_COUNT (REGNO (dest)) > 1)
+ 	return false;
+ 
+       for (df_ref use = DF_REG_USE_CHAIN (REGNO(dest));
+ 	   use;
+ 	   use = DF_REF_NEXT_REG (use))
+ 	{
+ 	  int ubbi = DF_REF_BB (use)->index;
+ 
+ 	  /* Only non debug insns should be taken into account.  */
+@@ -5234,42 +5351,53 @@ split_live_ranges_for_shrink_wrap (void)
+ 
+   call_dom = nearest_common_dominator_for_set (CDI_DOMINATORS, need_new);
+   if (call_dom == first)
+     return false;
+ 
+   loop_optimizer_init (AVOID_CFG_MODIFICATIONS);
+   while (bb_loop_depth (call_dom) > 0)
+     call_dom = get_immediate_dominator (CDI_DOMINATORS, call_dom);
+   loop_optimizer_finalize ();
+ 
+-  if (call_dom == first)
++  if (call_dom == first || call_dom == ENTRY_BLOCK_PTR_FOR_FN (cfun))
+     return false;
+ 
+   calculate_dominance_info (CDI_POST_DOMINATORS);
+   if (dominated_by_p (CDI_POST_DOMINATORS, first, call_dom))
+     {
+       free_dominance_info (CDI_POST_DOMINATORS);
+       return false;
+     }
+   free_dominance_info (CDI_POST_DOMINATORS);
+ 
+   if (dump_file)
+     fprintf (dump_file, "Will split live ranges of parameters at BB %i\n",
+ 	     call_dom->index);
+ 
+   bool ret = false;
++  auto_vec<std::pair<rtx_insn *, rtx> > const_copies;
+   FOR_BB_INSNS (first, insn)
+     {
+       rtx dest = interesting_dest_for_shprep (insn, call_dom);
+       if (!dest || dest == pic_offset_table_rtx)
+ 	continue;
+ 
++      if (shprep_const_insn_p (insn))
++	{
++	  if (split_const_live_range_for_shrink_wrap (insn, call_dom,
++						      reachable, const_copies))
++	    ret = true;
++	  if (insn == last_interesting_insn)
++	    break;
++	  continue;
++	}
++
+       bool need_newreg = false;
+       df_ref use, next;
+       for (use = DF_REG_USE_CHAIN (REGNO (dest)); use; use = next)
+ 	{
+ 	  rtx_insn *uin = DF_REF_INSN (use);
+ 	  next = DF_REF_NEXT_REG (use);
+ 
+ 	  if (DEBUG_INSN_P (uin))
+ 	    continue;
+ 
+@@ -5304,20 +5432,26 @@ split_live_ranges_for_shrink_wrap (void)
+ 	      fprintf (dump_file, "Split live-range of register ");
+ 	      print_rtl_single (dump_file, dest);
+ 	    }
+ 	  ret = true;
+ 	}
+ 
+       if (insn == last_interesting_insn)
+ 	break;
+     }
+   apply_change_group ();
++  /* Make copies of constants load the constant instead.  A copy that is
++     not valid that way just keeps the original pseudo, which still holds
++     the constant.  */
++  for (auto &copy : const_copies)
++    validate_change (copy.first, &SET_SRC (PATTERN (copy.first)),
++		     copy.second, false);
+   return ret;
+ }
+ 
+ /* Perform the second half of the transformation started in
+    find_moveable_pseudos.  We look for instances where the newly introduced
+    pseudo remains unallocated, and remove it by moving the definition to
+    just before its use, replacing the move instruction generated by
+    find_moveable_pseudos.  */
+ static void
+ move_unallocated_pseudos (void)
+diff --git a/gcc/loop-invariant.cc b/gcc/loop-invariant.cc
+index c2622861ce..c89862fd9e 100644
+--- a/gcc/loop-invariant.cc
++++ b/gcc/loop-invariant.cc
+@@ -124,20 +124,24 @@ struct invariant
+ 
+   /* Whether it is always executed.  */
+   bool always_executed;
+ 
+   /* Whether to move the invariant.  */
+   bool move;
+ 
+   /* Whether the invariant is cheap when used as an address.  */
+   bool cheap_address;
+ 
++  /* Whether moving the invariant (with all those equivalent to it) out of the
++     loop would make it execute more often.  Only set for representatives.  */
++  bool cold;
++
+   /* Cost of the invariant.  */
+   unsigned cost;
+ 
+   /* Used for detecting already visited invariants during determining
+      costs of movements.  */
+   unsigned stamp;
+ 
+   /* The invariants it depends on.  */
+   bitmap depends_on;
+ };
+@@ -544,20 +548,84 @@ static void
+ merge_identical_invariants (void)
+ {
+   unsigned i;
+   struct invariant *inv;
+   invariant_htab_type eq (invariants.length ());
+ 
+   FOR_EACH_VEC_ELT (invariants, i, inv)
+     find_identical_invariants (&eq, inv);
+ }
+ 
++/* Marks as cold the invariants of LOOP that are not worth moving to its
++   preheader because they would then execute more often (and their
++   registers would be live in the whole loop just for its cold blocks).
++   Equivalent invariants are moved together, so this is decided for each
++   class of them by comparing the preheader count with the sum of the counts
++   of the blocks of all of them; a class with an always executed member is
++   never cold.  Constants are cheap to recompute but would hold a register
++   in the whole loop, so they are only moved if one of them is in a block
++   that is not cold by itself.  As before invariants of cold blocks were
++   considered at all, an invariant depending on a cold one is cold too.  */
++
++static void
++mark_cold_invariants (class loop *loop)
++{
++  basic_block preheader = loop_preheader_edge (loop)->src;
++  unsigned i, n = invariants.length ();
++  struct invariant *inv;
++
++  if (n == 0)
++    return;
++
++  auto_vec<profile_count> count (n);
++  auto_sbitmap always (n);
++  auto_sbitmap hot (n);
++
++  bitmap_clear (always);
++  bitmap_clear (hot);
++  for (i = 0; i < n; i++)
++    count.quick_push (profile_count::zero ());
++  FOR_EACH_VEC_ELT (invariants, i, inv)
++    {
++      basic_block bb = BLOCK_FOR_INSN (inv->insn);
++      count[inv->eqto] += bb->count;
++      if (inv->always_executed)
++	bitmap_set_bit (always, inv->eqto);
++      if (!(preheader->count > bb->count))
++	bitmap_set_bit (hot, inv->eqto);
++    }
++
++  /* Representatives come before the invariants equivalent to them and
++     dependencies before the invariants that depend on them.  */
++  FOR_EACH_VEC_ELT (invariants, i, inv)
++    {
++      unsigned depno;
++      bitmap_iterator bi;
++
++      if (inv->eqto != i)
++	continue;
++      if (bitmap_bit_p (always, i) || bitmap_bit_p (hot, i))
++	;
++      else if (preheader->count > count[i]
++	       || CONST_INT_P (SET_SRC (single_set (inv->insn))))
++	inv->cold = true;
++      EXECUTE_IF_SET_IN_BITMAP (inv->depends_on, 0, depno, bi)
++	if (invariants[invariants[depno]->eqto]->cold)
++	  inv->cold = true;
++      if (inv->cold && dump_file)
++	fprintf (dump_file,
++		 "Don't move invariant from bb: %d out of loop %d "
++		 "(invariant %d is cold)\n",
++		 BLOCK_FOR_INSN (inv->insn)->index, loop->num, i);
++    }
++}
++
+ /* Determines the basic blocks inside LOOP that are always executed and
+    stores their bitmap to ALWAYS_REACHED.  MAY_EXIT is a bitmap of
+    basic blocks that may either exit the loop, or contain the call that
+    does not have to return.  BODY is body of the loop obtained by
+    get_loop_body_in_dom_order.  */
+ 
+ static void
+ compute_always_reached (class loop *loop, basic_block *body,
+ 			bitmap may_exit, bitmap always_reached)
+ {
+@@ -734,20 +802,21 @@ create_new_invariant (struct def *def, rtx_insn *insn, bitmap depends_on,
+ 	inv->cheap_address = false;
+     }
+   else
+     {
+       inv->cost = set_src_cost (SET_SRC (set), GET_MODE (SET_DEST (set)),
+ 				speed);
+       inv->cheap_address = false;
+     }
+ 
+   inv->move = false;
++  inv->cold = false;
+   inv->reg = NULL_RTX;
+   inv->orig_regno = -1;
+   inv->stamp = 0;
+   inv->insn = insn;
+ 
+   inv->invno = invariants.length ();
+   inv->eqto = ~0u;
+ 
+   /* Itself.  */
+   inv->eqno = 1;
+@@ -1183,35 +1252,23 @@ find_invariants_insn (rtx_insn *insn, bool always_reached, bool always_executed)
+   find_invariant_insn (insn, always_reached, always_executed);
+   record_uses (insn);
+ }
+ 
+ /* Finds invariants in basic block BB.  ALWAYS_REACHED is true if the
+    basic block is always executed.  ALWAYS_EXECUTED is true if the basic
+    block is always executed, unless the program ends due to a function
+    call.  */
+ 
+ static void
+-find_invariants_bb (class loop *loop, basic_block bb, bool always_reached,
+-		    bool always_executed)
++find_invariants_bb (basic_block bb, bool always_reached, bool always_executed)
+ {
+   rtx_insn *insn;
+-  basic_block preheader = loop_preheader_edge (loop)->src;
+-
+-  /* Don't move insn of cold BB out of loop to preheader to reduce calculations
+-     and register live range in hot loop with cold BB.  */
+-  if (!always_executed && preheader->count > bb->count)
+-    {
+-      if (dump_file)
+-	fprintf (dump_file, "Don't move invariant from bb: %d out of loop %d\n",
+-		 bb->index, loop->num);
+-      return;
+-    }
+ 
+   FOR_BB_INSNS (bb, insn)
+     {
+       if (!NONDEBUG_INSN_P (insn))
+ 	continue;
+ 
+       find_invariants_insn (insn, always_reached, always_executed);
+ 
+       if (always_reached
+ 	  && CALL_P (insn)
+@@ -1226,21 +1283,21 @@ find_invariants_bb (class loop *loop, basic_block bb, bool always_reached,
+    bitmap of basic blocks in BODY that are always executed unless the program
+    ends due to a function call.  */
+ 
+ static void
+ find_invariants_body (class loop *loop, basic_block *body,
+ 		      bitmap always_reached, bitmap always_executed)
+ {
+   unsigned i;
+ 
+   for (i = 0; i < loop->num_nodes; i++)
+-    find_invariants_bb (loop, body[i], bitmap_bit_p (always_reached, i),
++    find_invariants_bb (body[i], bitmap_bit_p (always_reached, i),
+ 			bitmap_bit_p (always_executed, i));
+ }
+ 
+ /* Finds invariants in LOOP.  */
+ 
+ static void
+ find_invariants (class loop *loop)
+ {
+   auto_bitmap may_exit;
+   auto_bitmap always_reached;
+@@ -1248,20 +1305,21 @@ find_invariants (class loop *loop)
+   auto_bitmap always_executed;
+   basic_block *body = get_loop_body_in_dom_order (loop);
+ 
+   find_exits (loop, body, may_exit, has_exit);
+   compute_always_reached (loop, body, may_exit, always_reached);
+   compute_always_reached (loop, body, has_exit, always_executed);
+ 
+   find_defs (loop);
+   find_invariants_body (loop, body, always_reached, always_executed);
+   merge_identical_invariants ();
++  mark_cold_invariants (loop);
+ 
+   free (body);
+ }
+ 
+ /* Frees a list of uses USE.  */
+ 
+ static void
+ free_use_list (struct use *use)
+ {
+   struct use *next;
+@@ -1554,22 +1612,23 @@ best_gain_for_invariant (struct invariant **best, unsigned *regs_needed,
+ {
+   struct invariant *inv;
+   int i, gain = 0, again;
+   unsigned aregs_needed[N_REG_CLASSES], invno;
+ 
+   FOR_EACH_VEC_ELT (invariants, invno, inv)
+     {
+       if (inv->move)
+ 	continue;
+ 
+-      /* Only consider the "representatives" of equivalent invariants.  */
+-      if (inv->eqto != inv->invno)
++      /* Only consider the "representatives" of equivalent invariants, and
++	 not the cold ones.  */
++      if (inv->eqto != inv->invno || inv->cold)
+ 	continue;
+ 
+       again = gain_for_invariant (inv, aregs_needed, new_regs, regs_used,
+       				  speed, call_p);
+       if (again > gain)
+ 	{
+ 	  gain = again;
+ 	  *best = inv;
+ 	  if (! flag_ira_loop_pressure)
+ 	    regs_needed[0] = aregs_needed[0];
+diff --git a/gcc/match.pd b/gcc/match.pd
+index 7b652afb43..dfcb6c20d5 100644
+--- a/gcc/match.pd
++++ b/gcc/match.pd
+@@ -7504,35 +7504,41 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
+ 	&& TYPE_OVERFLOW_UNDEFINED (TREE_TYPE (@0))
+ 	&& single_use (@3))
+     /* If @1 is negative we swap the sense of the comparison.  */
+     (if (tree_int_cst_sgn (@1) < 0)
+      (scmp @0 @2)
+      (cmp @0 @2))))))
+ 
+ /* For integral types with undefined overflow fold
+    x * C1 == C2 into x == C2 / C1 or false.
+    If overflow wraps and C1 is odd, simplify to x == C2 / C1 in the ring
+-   Z / 2^n Z.  */
++   Z / 2^n Z.
++   As for X * C1 CMP 0 above, only rewrite the comparison when the
++   multiplication has a single use: otherwise it stays live, and comparing
++   X instead makes X and X * C1 live at the same time (e.g. a loop's last
++   X * C1 tested after the loop then cannot share X's register).  */
+ (for cmp (eq ne)
+  (simplify
+-  (cmp (mult @0 INTEGER_CST@1) INTEGER_CST@2)
++  (cmp (mult@3 @0 INTEGER_CST@1) INTEGER_CST@2)
+   (if (INTEGRAL_TYPE_P (TREE_TYPE (@0))
+        && TYPE_OVERFLOW_UNDEFINED (TREE_TYPE (@0))
+        && wi::to_wide (@1) != 0)
+    (with { widest_int quot; }
+     (if (wi::multiple_of_p (wi::to_widest (@2), wi::to_widest (@1),
+ 			    TYPE_SIGN (TREE_TYPE (@0)), &quot))
+-     (cmp @0 { wide_int_to_tree (TREE_TYPE (@0), quot); })
++     (if (single_use (@3))
++      (cmp @0 { wide_int_to_tree (TREE_TYPE (@0), quot); }))
+      { constant_boolean_node (cmp == NE_EXPR, type); }))
+    (if (INTEGRAL_TYPE_P (TREE_TYPE (@0))
+ 	&& TYPE_OVERFLOW_WRAPS (TREE_TYPE (@0))
+-	&& (wi::bit_and (wi::to_wide (@1), 1) == 1))
++	&& (wi::bit_and (wi::to_wide (@1), 1) == 1)
++	&& single_use (@3))
+     (cmp @0
+      {
+        tree itype = TREE_TYPE (@0);
+        int p = TYPE_PRECISION (itype);
+        wide_int m = wi::one (p + 1) << p;
+        wide_int a = wide_int::from (wi::to_wide (@1), p + 1, UNSIGNED);
+        wide_int i = wide_int::from (wi::mod_inv (a, m),
+ 				    p, TYPE_SIGN (itype));
+        wide_int_to_tree (itype, wi::mul (i, wi::to_wide (@2)));
+      })))))
+diff --git a/gcc/params.opt b/gcc/params.opt
+index b35ca688cd..69f3dd57bf 100644
+--- a/gcc/params.opt
++++ b/gcc/params.opt
+@@ -939,20 +939,24 @@ EnumValue
+ Enum(parloops_schedule_type) String(runtime) Value(PARLOOPS_SCHEDULE_RUNTIME)
+ 
+ -param=partial-inlining-entry-probability=
+ Common Joined UInteger Var(param_partial_inlining_entry_probability) Init(70) Optimization IntegerRange(0, 100) Param
+ Maximum probability of the entry BB of split region (as a percentage relative to entry BB of the function) to make partial inlining happen.
+ 
+ -param=phiopt-factor-max-stmts-live=
+ Common Joined UInteger Var(param_phiopt_factor_max_stmts_live) Init(5) Optimization IntegerRange(0, 100) Param
+ Maximum number of statements allowed between a defining statement and the end of the basic block before extending the live range is considered profitable.
+ 
++-param=pre-hoist-loop-carried=
++Common Joined UInteger Var(param_pre_hoist_loop_carried) Init(0) IntegerRange(0, 1) Param Optimization
++Let PRE code hoisting move a value computed by the next loop iteration into the end of the loop body when the loop exit computes it too, and repeat PRE insertion after hoisting.
++
+ -param=predictable-branch-outcome=
+ Common Joined UInteger Var(param_predictable_branch_outcome) Init(2) IntegerRange(0, 50) Param Optimization
+ Maximal estimated outcome of branch considered predictable.
+ 
+ -param=prefetch-dynamic-strides=
+ Common Joined UInteger Var(param_prefetch_dynamic_strides) Init(1) IntegerRange(0, 1) Param Optimization
+ Whether software prefetch hints should be issued for non-constant strides.
+ 
+ -param=prefetch-latency=
+ Common Joined UInteger Var(param_prefetch_latency) Init(200) Param Optimization
+diff --git a/gcc/testsuite/gcc.target/riscv/loop-invariant-cold-sum.c b/gcc/testsuite/gcc.target/riscv/loop-invariant-cold-sum.c
+new file mode 100644
+index 0000000000..f6979d187c
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/riscv/loop-invariant-cold-sum.c
+@@ -0,0 +1,27 @@
++/* { dg-do compile } */
++/* { dg-options "-O2 -march=rv32im -mabi=ilp32 -fsection-anchors" } */
++
++/* Each arm addresses A and B through the section anchor in a block that is
++   colder than the loop preheader, but all the arms together are not: the
++   anchor must be computed once, before the loop, not once per arm.  */
++
++volatile int c;
++volatile int a[4], b[4];
++
++void
++foo (void)
++{
++  for (int i = 0; i < 2; i++)
++    {
++      if (c > 1 && c < 9 && a[0] == b[0])
++	c = 1;
++      if (c > 2 && c < 9 && a[1] == b[1])
++	c = 2;
++      if (c > 3 && c < 9 && a[2] == b[2])
++	c = 3;
++      if (c > 4 && c < 9 && a[3] == b[3])
++	c = 4;
++    }
++}
++
++/* { dg-final { scan-assembler-times "%hi\\(\\.LANCHOR0\\)" 1 } } */
+diff --git a/gcc/tree-ssa-loop-ch.cc b/gcc/tree-ssa-loop-ch.cc
+index 5fdb9a009c..33d1bfdca9 100644
+--- a/gcc/tree-ssa-loop-ch.cc
++++ b/gcc/tree-ssa-loop-ch.cc
+@@ -20,20 +20,21 @@ along with GCC; see the file COPYING3.  If not see
+ #include "config.h"
+ #include "system.h"
+ #include "coretypes.h"
+ #include "backend.h"
+ #include "tree.h"
+ #include "gimple.h"
+ #include "cfghooks.h"
+ #include "tree-pass.h"
+ #include "gimple-ssa.h"
+ #include "gimple-iterator.h"
++#include "fold-const.h"
+ #include "tree-cfg.h"
+ #include "tree-into-ssa.h"
+ #include "cfgloop.h"
+ #include "tree-inline.h"
+ #include "tree-ssa-threadedge.h"
+ #include "tree-ssa-sccvn.h"
+ #include "tree-phinodes.h"
+ #include "ssa-iterators.h"
+ #include "value-range.h"
+ #include "gimple-range.h"
+@@ -506,20 +507,90 @@ should_duplicate_loop_header_p (basic_block header, class loop *loop,
+       if (dump_file && (dump_flags & TDF_DETAILS))
+ 	fprintf (dump_file,
+ 		 "  Not duplicating bb %i contains too many insns.\n",
+ 		 header->index);
+       return ch_impossible;
+     }
+ 
+   return ch_possible;
+ }
+ 
++/* Return the edge from header BB of LOOP that exits LOOP.  */
++
++static edge
++header_exit_edge (class loop *loop, basic_block bb)
++{
++  return (loop_exit_edge_p (loop, EDGE_SUCC (bb, 0))
++	  ? EDGE_SUCC (bb, 0) : EDGE_SUCC (bb, 1));
++}
++
++/* Return true if BB, the header of LOOP that follows the header PREV we
++   decided to duplicate, ends with an exit test that reassoc can merge
++   with the exit test of PREV into a single range test, as in
++
++     if (x_1 == 0) goto exit;
++     if (x_1 == 1) goto exit;   <- BB, merged into (unsigned) x_1 <= 1
++
++   The exit edges of PREV and BB must reach the same block with the same
++   PHI arguments, BB must contain nothing but the conditional, and the
++   values of the SSA name tested by both conditionals for which the loop
++   is exited must form a single range or the complement of one.  Copying
++   BB then adds no code to the loop entry once the tests are merged, and
++   it makes the copied exit test complete, so that the entry can branch
++   around the loop (and anything shrink-wrapped into it) for every
++   exiting value.  Use Q to evaluate ranges.  */
++
++static bool
++ch_mergeable_exit_test_p (class loop *loop, basic_block prev,
++			  basic_block bb, hash_set <edge> *static_exits,
++			  range_query *q)
++{
++  gcond *prev_cond = safe_dyn_cast <gcond *> (*gsi_last_bb (prev));
++  gcond *cond = safe_dyn_cast <gcond *> (*gsi_last_bb (bb));
++  if (!prev_cond || !cond
++      || gsi_stmt (gsi_start_nondebug_after_labels_bb (bb)) != cond)
++    return false;
++
++  tree name = gimple_cond_lhs (cond);
++  if (TREE_CODE (name) != SSA_NAME
++      || !INTEGRAL_TYPE_P (TREE_TYPE (name))
++      || gimple_cond_lhs (prev_cond) != name
++      || TREE_CODE (gimple_cond_rhs (prev_cond)) != INTEGER_CST
++      || TREE_CODE (gimple_cond_rhs (cond)) != INTEGER_CST)
++    return false;
++
++  /* If the exit test of PREV is eliminated in the copy, there is nothing
++     to merge with.  */
++  edge prev_exit = header_exit_edge (loop, prev);
++  edge exit = header_exit_edge (loop, bb);
++  if (static_exits->contains (prev_exit)
++      || prev_exit->dest != exit->dest)
++    return false;
++  for (gphi_iterator psi = gsi_start_phis (exit->dest); !gsi_end_p (psi);
++       gsi_next (&psi))
++    if (!operand_equal_p (PHI_ARG_DEF_FROM_EDGE (psi.phi (), prev_exit),
++			  PHI_ARG_DEF_FROM_EDGE (psi.phi (), exit), 0))
++      return false;
++
++  int_range_max r, r2;
++  if (!gori_name_on_edge (r, name, prev_exit, q)
++      || !gori_name_on_edge (r2, name, exit, q))
++    return false;
++  r.union_ (r2);
++  if (r.undefined_p () || r.varying_p ())
++    return false;
++  if (r.num_pairs () == 1)
++    return true;
++  r.invert ();
++  return r.num_pairs () == 1;
++}
++
+ /* Checks whether LOOP is a do-while style loop.  */
+ 
+ static bool
+ do_while_loop_p (class loop *loop)
+ {
+   gimple *stmt = last_nondebug_stmt (loop->latch);
+ 
+   /* If the latch of the loop is not empty, it is not a do-while loop.  */
+   if (stmt
+       && gimple_code (stmt) != GIMPLE_LABEL)
+@@ -863,32 +934,34 @@ ch_base::copy_headers (function *fun)
+       /* Iterate the header copying up to limit; this takes care of the cases
+ 	 like while (a && b) {...}, where we want to have both of the conditions
+ 	 copied.  TODO -- handle while (a || b) - like cases, by not requiring
+ 	 the header to have just a single successor and copying up to
+ 	 postdominator.  */
+       unsigned int nheaders = 0;
+       unsigned int last_win_nheaders = 0;
+       bool last_win_invariant_exit = false;
+       ch_decision ret;
+       auto_vec <ch_decision, 32> decision;
++      auto_vec <basic_block, 32> headers;
+       hash_set <edge> *invariant_exits = new hash_set <edge>;
+       hash_set <edge> *static_exits = new hash_set <edge>;
+       bool canbe_neverexecuted = true;
+       while ((ret = should_duplicate_loop_header_p (header, loop, ranger,
+ 						    &remaining_limit,
+ 						    invariant_exits,
+ 						    static_exits,
+ 						    &canbe_neverexecuted))
+ 	     != ch_impossible)
+ 	{
+ 	  nheaders++;
+ 	  decision.safe_push (ret);
++	  headers.safe_push (header);
+ 	  if (ret >= ch_win)
+ 	    {
+ 	      last_win_nheaders = nheaders;
+ 	      last_win_invariant_exit = (ret == ch_win_invariant_exit);
+ 	      if (dump_file && (dump_flags & TDF_DETAILS))
+ 		fprintf (dump_file, "    Duplicating bb %i is a win\n",
+ 			 header->index);
+ 	    }
+ 	  else
+ 	    if (dump_file && (dump_flags & TDF_DETAILS))
+@@ -913,27 +986,44 @@ ch_base::copy_headers (function *fun)
+ 		     "    Duplicating additional BB to obtain do-while loop\n");
+ 	}
+       else if (!last_win_nheaders && nheaders && !do_while_loop_p (loop))
+ 	{
+ 	  last_win_nheaders = 1;
+ 	  if (dump_file && (dump_flags & TDF_DETAILS))
+ 	    fprintf (dump_file,
+ 		     "    Duplicating header BB to obtain do-while loop\n");
+ 	}
+       /* "Duplicate" all BBs with zero cost following last basic blocks we
+-	 decided to copy.  */
+-      while (last_win_nheaders < decision.length ()
+-	     && decision[last_win_nheaders] == ch_possible_zero_cost)
++	 decided to copy, and BBs whose exit test merges with the previous
++	 one.  */
++      while (last_win_nheaders < decision.length ())
+ 	{
+-	  if (dump_file && (dump_flags & TDF_DETAILS))
+-	    fprintf (dump_file,
+-		     "    Duplicating extra bb is a win; it has zero cost\n");
++	  if (decision[last_win_nheaders] == ch_possible_zero_cost)
++	    {
++	      if (dump_file && (dump_flags & TDF_DETAILS))
++		fprintf (dump_file,
++			 "    Duplicating extra bb is a win; "
++			 "it has zero cost\n");
++	    }
++	  else if (last_win_nheaders
++		   && ch_mergeable_exit_test_p
++			(loop, headers[last_win_nheaders - 1],
++			 headers[last_win_nheaders], static_exits, ranger))
++	    {
++	      if (dump_file && (dump_flags & TDF_DETAILS))
++		fprintf (dump_file,
++			 "    Duplicating extra bb %i is a win; its exit test "
++			 "merges with the previous one\n",
++			 headers[last_win_nheaders]->index);
++	    }
++	  else
++	    break;
+ 	  last_win_nheaders++;
+ 	}
+ 
+       if (last_win_nheaders)
+ 	candidates.safe_push ({loop, last_win_nheaders,
+ 			      invariant_exits, static_exits});
+       else
+ 	{
+ 	  delete invariant_exits;
+ 	  delete static_exits;
+diff --git a/gcc/tree-ssa-pre.cc b/gcc/tree-ssa-pre.cc
+index 0e5eaf86bc..18a672e102 100644
+--- a/gcc/tree-ssa-pre.cc
++++ b/gcc/tree-ssa-pre.cc
+@@ -3776,20 +3776,24 @@ do_pre_partial_partial_insertion (basic_block block, basic_block dom,
+ 						  avail))
+ 		    new_stuff = true;
+ 		}
+ 	    }
+ 	}
+     }
+ 
+   return new_stuff;
+ }
+ 
++/* Set by do_hoist_insertion when it hoisted a load available only on
++   loop exits (--param pre-hoist-loop-carried).  */
++static bool hoisted_loop_carried;
++
+ /* Insert expressions in BLOCK to compute hoistable values up.
+    Return TRUE if something was inserted, otherwise return FALSE.
+    The caller has to make sure that BLOCK has at least two successors.  */
+ 
+ static bool
+ do_hoist_insertion (basic_block block)
+ {
+   edge e;
+   edge_iterator ei;
+   bool new_stuff = false;
+@@ -3858,29 +3862,47 @@ do_hoist_insertion (basic_block block)
+   if (bitmap_empty_p (&hoistable_set.values))
+     {
+       bitmap_set_free (ANTIC_OUT);
+       return false;
+     }
+ 
+   /* Compute which of the hoistable values is in AVAIL_OUT of
+      at least one of the successors of BLOCK.  */
+   bitmap_head availout_in_some;
+   bitmap_initialize (&availout_in_some, &grand_bitmap_obstack);
++  /* With --param pre-hoist-loop-carried, a BLOCK whose other successor
++     is the latch of its loop also hoists loads available on its loop
++     exits: what is ANTIC-IN at the latch is computed by the next
++     iteration, and insert repeats PRE insertion after hoisting so that
++     the load hoisted here makes the next iteration's load fully
++     redundant through a PHI in the loop header.  */
++  bool use_exits = false;
++  if (param_pre_hoist_loop_carried && loop_outer (block->loop_father))
++    FOR_EACH_EDGE (e, ei, block->succs)
++      if (e->dest == block->loop_father->latch)
++	use_exits = true;
++  bitmap_head exit_only;
++  bitmap_initialize (&exit_only, &grand_bitmap_obstack);
+   FOR_EACH_EDGE (e, ei, block->succs)
+     /* Do not consider expressions solely because their availability
+        on loop exits.  They'd be ANTIC-IN throughout the whole loop
+        and thus effectively hoisted across loops by combination of
+        PRE and hoisting.  */
+     if (! loop_exit_edge_p (block->loop_father, e))
+       bitmap_ior_and_into (&availout_in_some, &hoistable_set.values,
+ 			   &AVAIL_OUT (e->dest)->values);
++    else if (use_exits)
++      bitmap_ior_and_into (&exit_only, &hoistable_set.values,
++			   &AVAIL_OUT (e->dest)->values);
+   bitmap_clear (&hoistable_set.values);
++  bitmap_and_compl_into (&exit_only, &availout_in_some);
++  bitmap_ior_into (&availout_in_some, &exit_only);
+ 
+   /* Short-cut for a common case: availout_in_some is empty.  */
+   if (bitmap_empty_p (&availout_in_some))
+     {
+       bitmap_set_free (ANTIC_OUT);
+       return false;
+     }
+ 
+   /* Hack hoistable_set in-place so we can use sorted_array_from_bitmap_set.  */
+   bitmap_move (&hoistable_set.values, &availout_in_some);
+@@ -3903,20 +3925,27 @@ do_hoist_insertion (basic_block block)
+ 	  if (dump_file && (dump_flags & TDF_DETAILS))
+ 	    {
+ 	      fprintf (dump_file,
+ 		       "Already inserted expression for ");
+ 	      print_pre_expr (dump_file, expr);
+ 	      fprintf (dump_file, " (%04d)\n", value_id);
+ 	    }
+ 	  continue;
+ 	}
+ 
++      /* Of the values available only on loop exits hoist loads; the
++	 values needed to compute their address are generated with them.
++	 Unlike a load, other expressions do not get a PHI in the loop
++	 header (see insert_into_preds_of_block).  */
++      if (expr->kind != REFERENCE && bitmap_bit_p (&exit_only, value_id))
++	continue;
++
+       /* If we end up with a punned expression representation and this
+ 	 happens to be a float typed one give up - we can't know for
+ 	 sure whether all paths perform the floating-point load we are
+ 	 about to insert and on some targets this can cause correctness
+ 	 issues.  See PR88240.  */
+       if (expr->kind == REFERENCE
+ 	  && PRE_EXPR_REFERENCE (expr)->punned
+ 	  && FLOAT_TYPE_P (get_expr_type (expr)))
+ 	continue;
+ 
+@@ -3954,24 +3983,27 @@ do_hoist_insertion (basic_block block)
+ 	    gsi_insert_seq_after (&last, stmts, GSI_NEW_STMT);
+ 	}
+ 
+       /* Make sure to not return true if expression creation ultimately
+          failed but also make sure to insert any stmts produced as they
+ 	 are tracked in inserted_exprs.  */
+       if (! res)
+ 	continue;
+ 
+       new_stuff = true;
++      if (bitmap_bit_p (&exit_only, value_id))
++	hoisted_loop_carried = true;
+     }
+ 
+   exprs.release ();
+   bitmap_clear (&hoistable_set.values);
++  bitmap_clear (&exit_only);
+   bitmap_set_free (ANTIC_OUT);
+ 
+   return new_stuff;
+ }
+ 
+ /* Perform insertion of partially redundant and hoistable values.  */
+ 
+ static void
+ insert (void)
+ {
+@@ -3981,20 +4013,21 @@ insert (void)
+     NEW_SETS (bb) = bitmap_set_new ();
+ 
+   int *rpo = XNEWVEC (int, n_basic_blocks_for_fn (cfun));
+   int *bb_rpo = XNEWVEC (int, last_basic_block_for_fn (cfun) + 1);
+   int rpo_num = pre_and_rev_post_order_compute (NULL, rpo, false);
+   for (int i = 0; i < rpo_num; ++i)
+     bb_rpo[rpo[i]] = i;
+ 
+   int num_iterations = 0;
+   bool changed;
++  bool hoisted = false;
+   do
+     {
+       num_iterations++;
+       if (dump_file && dump_flags & TDF_DETAILS)
+ 	fprintf (dump_file, "Starting insert iteration %d\n", num_iterations);
+ 
+       changed = false;
+       for (int idx = 0; idx < rpo_num; ++idx)
+ 	{
+ 	  basic_block block = BASIC_BLOCK_FOR_FN (cfun, rpo[idx]);
+@@ -4053,41 +4086,63 @@ insert (void)
+ 		    }
+ 		}
+ 	    }
+ 	}
+ 
+       /* Clear the NEW sets before the next iteration.  We have already
+ 	 fully propagated its contents.  */
+       if (changed)
+ 	FOR_ALL_BB_FN (bb, cfun)
+ 	  bitmap_set_free (NEW_SETS (bb));
++
++      /* With --param pre-hoist-loop-carried do hoist insertion once PRE
++	 insertion has converged, with NEW_SETS recording what it inserts,
++	 and if it hoisted a load available only on loop exits iterate PRE
++	 insertion again, so that the load hoisted into the end of a loop
++	 body makes the load of the next iteration fully redundant.  Hoist
++	 insertion is still done only once.  */
++      if (!changed && !hoisted && flag_code_hoisting
++	  && param_pre_hoist_loop_carried)
++	{
++	  hoisted = true;
++	  hoisted_loop_carried = false;
++	  FOR_ALL_BB_FN (bb, cfun)
++	    bitmap_set_free (NEW_SETS (bb));
++	  for (int idx = rpo_num - 1; idx >= 0; --idx)
++	    {
++	      basic_block block = BASIC_BLOCK_FOR_FN (cfun, rpo[idx]);
++	      if (EDGE_COUNT (block->succs) >= 2)
++		do_hoist_insertion (block);
++	    }
++	  changed = hoisted_loop_carried;
++	}
+     }
+   while (changed);
+ 
+   statistics_histogram_event (cfun, "insert iterations", num_iterations);
+ 
+   /* AVAIL_OUT is not needed after insertion so we don't have to
+      propagate NEW_SETS from hoist insertion.  */
+   FOR_ALL_BB_FN (bb, cfun)
+     {
+       bitmap_set_free (NEW_SETS (bb));
+       bitmap_set_pool.remove (NEW_SETS (bb));
+       NEW_SETS (bb) = NULL;
+     }
+ 
+   /* Insert expressions for hoisting.  Do a backward walk here since
+      inserting into BLOCK exposes new opportunities in its predecessors.
+      Since PRE and hoist insertions can cause back-to-back iteration
+      and we are interested in PRE insertion exposed hoisting opportunities
+      but not in hoisting exposed PRE ones do hoist insertion only after
+      PRE insertion iteration finished and do not iterate it.  */
+-  if (flag_code_hoisting)
++  if (flag_code_hoisting && !hoisted)
+     for (int idx = rpo_num - 1; idx >= 0; --idx)
+       {
+ 	basic_block block = BASIC_BLOCK_FOR_FN (cfun, rpo[idx]);
+ 	if (EDGE_COUNT (block->succs) >= 2)
+ 	  changed |= do_hoist_insertion (block);
+       }
+ 
+   free (rpo);
+   free (bb_rpo);
+ }
 diff --git a/gcc/tree.cc b/gcc/tree.cc
 index 2868cb0867..17d7e38c49 100644
 --- a/gcc/tree.cc
