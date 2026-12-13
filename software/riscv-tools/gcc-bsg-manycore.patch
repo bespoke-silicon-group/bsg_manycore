@@ -281,7 +281,7 @@ index dd029c7041..b205d96113 100644
  extern void riscv_expand_usadd (rtx, rtx, rtx);
  extern void riscv_expand_ssadd (rtx, rtx, rtx);
 diff --git a/gcc/config/riscv/riscv.cc b/gcc/config/riscv/riscv.cc
-index 8a39c791c2..4d50aaf692 100644
+index 8a39c791c2..fa4431e24e 100644
 --- a/gcc/config/riscv/riscv.cc
 +++ b/gcc/config/riscv/riscv.cc
 @@ -681,20 +681,45 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
@@ -305,7 +305,7 @@ index 8a39c791c2..4d50aaf692 100644
 +  1,						/* issue_rate */
 +  3,						/* branch_cost */
 +  5,						/* memory_cost */
-+  8,						/* fmv_cost */
++  2,						/* fmv_cost: far below a stack round trip */
 +  true,						/* slow_unaligned_access */
 +  false,					/* vector_unaligned_access */
 +  false,					/* use_divmod_expansion */
@@ -330,7 +330,7 @@ index 8a39c791c2..4d50aaf692 100644
    1,						/* issue_rate */
    1,						/* branch_cost */
    2,						/* memory_cost */
-@@ -12323,20 +12348,40 @@ riscv_override_options_internal (struct gcc_options *opts)
+@@ -12323,20 +12348,63 @@ riscv_override_options_internal (struct gcc_options *opts)
  
    if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
        && cpu->tune_param->slow_unaligned_access)
@@ -361,6 +361,29 @@ index 8a39c791c2..4d50aaf692 100644
 +			   MIN (opts->x_param_inline_min_speedup, 15));
 +    }
 +
++  /* Likewise keep these -O2 defaults of GCC 9, which suit the vanilla core,
++     whose stack and globals are usually in DRAM:
++     - no recursive inlining of non-inline functions (-finline-functions
++       came to -O2 in GCC 10): it spills to the stack and drops early exits;
++     - no -ftree-loop-distribute-patterns (-O2 since GCC 10): a copy loop
++       becomes a call to memcpy;
++     - no -ftree-loop-vectorize without V (-O2 since GCC 12): even with
++       nothing to vectorize, it stops PRE from hoisting loads across
++       iterations.  */
++  if (riscv_microarchitecture == bsg_vanilla_2020 && !opts->x_optimize_size
++      && opts->x_optimize == 2)
++    {
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   param_max_inline_recursive_depth_auto, 0);
++      SET_OPTION_IF_UNSET (opts, &global_options_set,
++			   flag_tree_loop_distribute_patterns, 0);
++      /* -ftree-vectorize enables it without marking it as set.  */
++      if (!TARGET_VECTOR_OPTS_P (opts)
++	  && !global_options_set.x_flag_tree_vectorize)
++	SET_OPTION_IF_UNSET (opts, &global_options_set,
++			     flag_tree_loop_vectorize, 0);
++    }
++
    /* FIXME: We don't allow TARGET_MIN_VLEN > 4096 since the datatypes of
       both GET_MODE_SIZE and GET_MODE_BITSIZE are poly_uint16.
  
@@ -371,7 +394,7 @@ index 8a39c791c2..4d50aaf692 100644
  
    /* FIXME: We don't support RVV in big-endian for now, we may enable RVV with
       big-endian after finishing full coverage testing.  */
-@@ -16534,21 +16579,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+@@ -16534,21 +16602,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
        && addr.type == ADDRESS_REG)
      {
        if (TARGET_XMIPSCBOP)
