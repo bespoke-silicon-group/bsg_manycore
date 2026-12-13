@@ -85,10 +85,10 @@ index 6e16b21327..ff5e11dbb3 100644
      return false;
 diff --git a/gcc/config/riscv/bsg-vanilla-2020.md b/gcc/config/riscv/bsg-vanilla-2020.md
 new file mode 100644
-index 0000000000..17bc7e320b
+index 0000000000..783e2b6402
 --- /dev/null
 +++ b/gcc/config/riscv/bsg-vanilla-2020.md
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,103 @@
 +;; Scheduling description for the bsg manycore vanilla core (2020 pipeline).
 +;; Copyright (C) 2011-2026 Free Software Foundation, Inc.
 +
@@ -120,19 +120,27 @@ index 0000000000..17bc7e320b
 +(define_insn_reservation "bsg_vanilla_2020_remote_load" 32
 +  (and (eq_attr "tune" "bsg_vanilla_2020")
 +       (eq_attr "type" "load,fpload")
-+       (eq_attr "remote_mem_op" "yes"))
++       (eq_attr "bsg_load_loc" "remote"))
++  "bsg_vanilla_2020_alu")
++
++;; Loads from DRAM (see -mbsg-default-data): about 12 cycles to use on a
++;; vcache hit.  The core does not stall until the loaded register is used.
++(define_insn_reservation "bsg_vanilla_2020_dram_load" 12
++  (and (eq_attr "tune" "bsg_vanilla_2020")
++       (eq_attr "type" "load,fpload")
++       (eq_attr "bsg_load_loc" "dram"))
 +  "bsg_vanilla_2020_alu")
 +
 +(define_insn_reservation "bsg_vanilla_2020_load" 2
 +  (and (eq_attr "tune" "bsg_vanilla_2020")
 +       (eq_attr "type" "load")
-+       (eq_attr "remote_mem_op" "no"))
++       (eq_attr "bsg_load_loc" "dmem"))
 +  "bsg_vanilla_2020_alu")
 +
 +(define_insn_reservation "bsg_vanilla_2020_fpload" 3
 +  (and (eq_attr "tune" "bsg_vanilla_2020")
 +       (eq_attr "type" "fpload")
-+       (eq_attr "remote_mem_op" "no"))
++       (eq_attr "bsg_load_loc" "dmem"))
 +  "bsg_vanilla_2020_alu")
 +
 +(define_insn_reservation "bsg_vanilla_2020_store" 1
@@ -229,10 +237,10 @@ index 79a460f817..9105140d58 100644
  
     The CORE_NAME is the name of the core, represented as a string.
 diff --git a/gcc/config/riscv/riscv-opts.h b/gcc/config/riscv/riscv-opts.h
-index 1c44bc4e6e..932822c569 100644
+index 1c44bc4e6e..c9e88a5d20 100644
 --- a/gcc/config/riscv/riscv-opts.h
 +++ b/gcc/config/riscv/riscv-opts.h
-@@ -58,20 +58,21 @@ enum riscv_microarchitecture_type {
+@@ -58,28 +58,36 @@ enum riscv_microarchitecture_type {
    sifive_p400,
    sifive_p600,
    xiangshan,
@@ -252,13 +260,28 @@ index 1c44bc4e6e..932822c569 100644
    riscv_align_data_type_natural
  };
  
++/* Where the bsg manycore build puts data with no .dmem or .dram section:
++   the stack and other globals (-mbsg-default-data=).  */
++enum bsg_default_data {
++  BSG_DEFAULT_DATA_DMEM,
++  BSG_DEFAULT_DATA_DRAM
++};
++
  /* Where to get the canary for the stack protector.  */
  enum stack_protector_guard {
+   SSP_TLS,			/* per-thread canary in TLS block */
+   SSP_GLOBAL			/* global canary */
+ };
+ 
+ /* RISC-V auto-vectorization RVV LMUL.  */
+ enum rvv_max_lmul_enum {
+   RVV_M1 = 1,
+   RVV_M2 = 2,
 diff --git a/gcc/config/riscv/riscv-protos.h b/gcc/config/riscv/riscv-protos.h
-index dd029c7041..b205d96113 100644
+index dd029c7041..15e2a45d96 100644
 --- a/gcc/config/riscv/riscv-protos.h
 +++ b/gcc/config/riscv/riscv-protos.h
-@@ -118,20 +118,21 @@ extern int riscv_load_store_insns (rtx, rtx_insn *);
+@@ -118,20 +118,22 @@ extern int riscv_load_store_insns (rtx, rtx_insn *);
  extern rtx riscv_emit_move (rtx, rtx);
  extern bool riscv_split_symbol (rtx, rtx, machine_mode, rtx *);
  extern bool riscv_split_symbol_type (enum riscv_symbol_type);
@@ -270,6 +293,7 @@ index dd029c7041..b205d96113 100644
  extern void riscv_split_doubleword_move (rtx, rtx);
  extern const char *riscv_output_move (rtx, rtx);
 +extern bool riscv_remote_load_p (rtx_insn *);
++extern bool riscv_bsg_dram_load_p (rtx_insn *);
  extern const char *riscv_output_return ();
  extern void riscv_declare_function_name (FILE *, const char *, tree);
  extern void riscv_declare_function_size (FILE *, const char *, tree);
@@ -281,7 +305,7 @@ index dd029c7041..b205d96113 100644
  extern void riscv_expand_usadd (rtx, rtx, rtx);
  extern void riscv_expand_ssadd (rtx, rtx, rtx);
 diff --git a/gcc/config/riscv/riscv.cc b/gcc/config/riscv/riscv.cc
-index 8a39c791c2..6dfe7fade3 100644
+index 8a39c791c2..abc646c6db 100644
 --- a/gcc/config/riscv/riscv.cc
 +++ b/gcc/config/riscv/riscv.cc
 @@ -681,20 +681,45 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
@@ -330,7 +354,56 @@ index 8a39c791c2..6dfe7fade3 100644
    1,						/* issue_rate */
    1,						/* branch_cost */
    2,						/* memory_cost */
-@@ -12323,20 +12348,71 @@ riscv_override_options_internal (struct gcc_options *opts)
+@@ -10921,20 +10946,48 @@ riscv_class_max_nregs (reg_class_t rclass, machine_mode mode)
+ 
+ /* Implement TARGET_MEMORY_MOVE_COST.  */
+ 
+ static int
+ riscv_memory_move_cost (machine_mode mode, reg_class_t rclass, bool in)
+ {
+   return (tune_param->memory_cost
+ 	  + memory_move_secondary_cost (mode, rclass, in));
+ }
+ 
++/* Implement TARGET_CALLEE_SAVE_COST.  */
++
++static int
++riscv_callee_save_cost (spill_cost_type spill_type, unsigned int regno,
++			machine_mode mode, unsigned int nregs, int mem_cost,
++			const HARD_REG_SET &callee_saved_regs,
++			bool existing_spills_p)
++{
++  /* On the in-order bsg vanilla core a store issues in one cycle and does
++     not wait for memory, and a load stalls only the first instruction that
++     uses its result.  The loads that restore callee-saved registers in the
++     epilogue are followed by the return, which waits for the load of the
++     return address anyway, so their latency is hidden.  A reload of a
++     register spilled around a call, the alternative to a callee-saved
++     register, usually feeds an instruction soon after the call and
++     exposes the full load latency, which is long when the stack is in
++     DRAM.  Cost the saves and restores like register moves.  */
++  if (riscv_microarchitecture == bsg_vanilla_2020
++      && !optimize_function_for_size_p (cfun))
++    {
++      reg_class_t rclass = REGNO_REG_CLASS (regno);
++      return MIN (mem_cost,
++		  (int) nregs * riscv_register_move_cost (mode, rclass, rclass));
++    }
++  return default_callee_save_cost (spill_type, regno, mode, nregs, mem_cost,
++				   callee_saved_regs, existing_spills_p);
++}
++
+ /* Return the number of instructions that can be issued per cycle.  */
+ 
+ static int
+ riscv_issue_rate (void)
+ {
+   return tune_param->issue_rate;
+ }
+ 
+ /* Structure for very basic vector configuration tracking in the scheduler.  */
+ struct last_vconfig
+@@ -12323,20 +12376,71 @@ riscv_override_options_internal (struct gcc_options *opts)
  
    if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
        && cpu->tune_param->slow_unaligned_access)
@@ -402,7 +475,41 @@ index 8a39c791c2..6dfe7fade3 100644
  
    /* FIXME: We don't support RVV in big-endian for now, we may enable RVV with
       big-endian after finishing full coverage testing.  */
-@@ -16534,21 +16610,58 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+@@ -12548,20 +12652,33 @@ riscv_option_override (void)
+ 
+   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+ 		       param_cycle_accurate_model,
+ 		       0);
+ 
+   /* Function to allocate machine-dependent function status.  */
+   init_machine_status = &riscv_init_machine_status;
+ 
+   riscv_override_options_internal (&global_options);
+ 
++  /* The model pressure algorithm stops the first scheduling pass from
++     breaking the dependence of a memory access on an earlier increment of
++     its address register (find_modifiable_mems).  A load that follows the
++     increment then also stays behind the stores before it in the second
++     pass, whose alias analysis cannot see through the changed base.  On the
++     in-order bsg vanilla core that exposes load latency in tight loops, so
++     use the weighted algorithm there.  riscv_microarchitecture is only
++     known after riscv_override_options_internal.  */
++  if (riscv_microarchitecture == bsg_vanilla_2020)
++    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
++			 param_sched_pressure_algorithm,
++			 SCHED_PRESSURE_WEIGHTED);
++
+   /* Save these options as the default ones in case we push and pop them later
+      while processing functions with potential target attributes.  */
+   target_option_default_node = target_option_current_node
+     = build_target_option_node (&global_options, &global_options_set);
+ }
+ 
+ /* Restore or save the TREE_TARGET_GLOBALS from or to NEW_TREE.
+    Used by riscv_set_current_function to
+    make sure optab availability predicates are recomputed when necessary.  */
+ 
+@@ -16534,21 +16651,159 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
        && addr.type == ADDRESS_REG)
      {
        if (TARGET_XMIPSCBOP)
@@ -426,6 +533,107 @@ index 8a39c791c2..6dfe7fade3 100644
 +    if (MEM_P (*iter) && MEM_ADDR_SPACE (*iter) == ADDR_SPACE_REMOTE)
 +      return true;
 +  return false;
++}
++
++/* Return true if section NAME is SECT or a SECT.* subsection.  */
++
++static bool
++riscv_bsg_section_p (const char *name, const char *sect)
++{
++  size_t len = strlen (sect);
++  return (strncmp (name, sect, len) == 0
++	  && (name[len] == '\0' || name[len] == '.'));
++}
++
++/* Return the section MEM is known to be in, or null if unknown.  Set
++   *STACK_P if MEM is a local variable or parameter on the stack.  */
++
++static const char *
++riscv_bsg_mem_section (const_rtx mem, bool *stack_p)
++{
++  *stack_p = false;
++  tree decl = NULL_TREE;
++  if (MEM_EXPR (mem))
++    {
++      tree base = get_base_address (MEM_EXPR (mem));
++      if (base && DECL_P (base))
++	{
++	  if (!is_global_var (base))
++	    {
++	      *stack_p = true;
++	      return NULL;
++	    }
++	  decl = base;
++	}
++    }
++
++  /* Otherwise look for a symbol in the address.  */
++  if (!decl)
++    {
++      rtx addr = XEXP (mem, 0);
++      if (GET_CODE (addr) == LO_SUM)
++	addr = XEXP (addr, 1);
++      poly_int64 offset;
++      addr = strip_offset (addr, &offset);
++      if (!SYMBOL_REF_P (addr))
++	return NULL;
++      if (SYMBOL_REF_HAS_BLOCK_INFO_P (addr)
++	  && SYMBOL_REF_ANCHOR_P (addr)
++	  && SYMBOL_REF_BLOCK (addr)
++	  && SYMBOL_REF_BLOCK (addr)->sect
++	  && SECTION_STYLE (SYMBOL_REF_BLOCK (addr)->sect) == SECTION_NAMED)
++	return SYMBOL_REF_BLOCK (addr)->sect->named.name;
++      decl = SYMBOL_REF_DECL (addr);
++    }
++
++  if (decl && VAR_P (decl) && DECL_SECTION_NAME (decl))
++    return DECL_SECTION_NAME (decl);
++  return NULL;
++}
++
++/* Return true if INSN, with -mtune=bsg_vanilla_2020, loads from DRAM
++   rather than the core's DMEM, outside the __remote address space.  The
++   bsg manycore link scripts put the .dmem, .dmem.* and .striped.data
++   sections in DMEM and the .dram and .dram.* sections in DRAM, and the
++   stack and the other data where -mbsg-default-data says.  */
++
++bool
++riscv_bsg_dram_load_p (rtx_insn *insn)
++{
++  rtx set = single_set (insn);
++  if (!set)
++    return false;
++  const_rtx mem = NULL_RTX;
++  subrtx_iterator::array_type array;
++  FOR_EACH_SUBRTX (iter, array, SET_SRC (set), NONCONST)
++    if (MEM_P (*iter))
++      {
++	mem = *iter;
++	break;
++      }
++  if (!mem)
++    return false;
++
++  bool dram_default = riscv_bsg_default_data == BSG_DEFAULT_DATA_DRAM;
++  bool stack_p;
++  const char *sect = riscv_bsg_mem_section (mem, &stack_p);
++  if (stack_p)
++    return dram_default;
++  if (sect)
++    {
++      if (riscv_bsg_section_p (sect, ".dmem")
++	  || riscv_bsg_section_p (sect, ".striped.data"))
++	return false;
++      if (riscv_bsg_section_p (sect, ".dram"))
++	return true;
++    }
++
++  /* DMEM is at addresses 0 to 0xfff.  */
++  rtx addr = XEXP (mem, 0);
++  if (CONST_INT_P (addr) && UINTVAL (addr) < 0x1000)
++    return false;
++
++  return dram_default;
 +}
 +
 +/* Implement TARGET_ADDR_SPACE_SUBSET_P.  __remote and the generic address
@@ -461,6 +669,29 @@ index 8a39c791c2..6dfe7fade3 100644
  #undef TARGET_OPTION_OVERRIDE
  #define TARGET_OPTION_OVERRIDE riscv_option_override
  
+@@ -16592,20 +16847,22 @@ riscv_prefetch_offset_address_p (rtx x, machine_mode mode)
+ #undef TARGET_FUNCTION_OK_FOR_SIBCALL
+ #define TARGET_FUNCTION_OK_FOR_SIBCALL riscv_function_ok_for_sibcall
+ 
+ #undef  TARGET_SET_CURRENT_FUNCTION
+ #define TARGET_SET_CURRENT_FUNCTION riscv_set_current_function
+ 
+ #undef TARGET_REGISTER_MOVE_COST
+ #define TARGET_REGISTER_MOVE_COST riscv_register_move_cost
+ #undef TARGET_MEMORY_MOVE_COST
+ #define TARGET_MEMORY_MOVE_COST riscv_memory_move_cost
++#undef TARGET_CALLEE_SAVE_COST
++#define TARGET_CALLEE_SAVE_COST riscv_callee_save_cost
+ #undef TARGET_RTX_COSTS
+ #define TARGET_RTX_COSTS riscv_rtx_costs
+ #undef TARGET_ADDRESS_COST
+ #define TARGET_ADDRESS_COST riscv_address_cost
+ #undef TARGET_INSN_COST
+ #define TARGET_INSN_COST riscv_insn_cost
+ 
+ #undef TARGET_MAX_NOCE_IFCVT_SEQ_COST
+ #define TARGET_MAX_NOCE_IFCVT_SEQ_COST riscv_max_noce_ifcvt_seq_cost
+ #undef TARGET_NOCE_CONVERSION_PROFITABLE_P
 diff --git a/gcc/config/riscv/riscv.h b/gcc/config/riscv/riscv.h
 index 26e5e7cd64..f18ab29a41 100644
 --- a/gcc/config/riscv/riscv.h
@@ -483,10 +714,10 @@ index 26e5e7cd64..f18ab29a41 100644
 +
  #endif /* ! GCC_RISCV_H */
 diff --git a/gcc/config/riscv/riscv.md b/gcc/config/riscv/riscv.md
-index 3fe0ad0ccd..8b6e315ce6 100644
+index 3fe0ad0ccd..209407d6ec 100644
 --- a/gcc/config/riscv/riscv.md
 +++ b/gcc/config/riscv/riscv.md
-@@ -663,25 +663,33 @@
+@@ -663,25 +663,37 @@
  	  ;; routines.
  	  (eq_attr "move_type" "load,fpload")
  	  (symbol_ref "riscv_load_store_insns (operands[1], insn) * 4")
@@ -497,12 +728,16 @@ index 3fe0ad0ccd..8b6e315ce6 100644
  ;; Is copying of this instruction disallowed?
  (define_attr "cannot_copy" "no,yes" (const_string "no"))
  
-+;; Is this a load from the __remote address space (bsg_vanilla_2020)?
-+(define_attr "remote_mem_op" "no,yes"
-+  (if_then_else (and (eq_attr "type" "load,fpload")
-+		     (match_test "riscv_remote_load_p (insn)"))
-+		(const_string "yes")
-+		(const_string "no")))
++;; Where a load reads from (bsg_vanilla_2020): the core's DMEM, DRAM
++;; through the vcache, or the __remote address space.
++(define_attr "bsg_load_loc" "dmem,dram,remote"
++  (cond [(not (eq_attr "type" "load,fpload"))
++	   (const_string "dmem")
++	 (match_test "riscv_remote_load_p (insn)")
++	   (const_string "remote")
++	 (match_test "riscv_bsg_dram_load_p (insn)")
++	   (const_string "dram")]
++	(const_string "dmem")))
 +
  ;; Microarchitectures we know how to tune for.
  ;; Keep this in sync with enum riscv_microarchitecture.
@@ -521,7 +756,7 @@ index 3fe0ad0ccd..8b6e315ce6 100644
  ;; They exist purely to express an effect on dataflow.
  (define_insn_reservation "ghost" 0
    (eq_attr "type" "ghost")
-@@ -4986,10 +4994,11 @@
+@@ -4986,10 +4998,11 @@
  (include "sifive-7.md")
  (include "sifive-p400.md")
  (include "sifive-p600.md")
@@ -533,6 +768,231 @@ index 3fe0ad0ccd..8b6e315ce6 100644
  (include "andes-45-series.md")
  (include "spacemit-x60.md")
 +(include "bsg-vanilla-2020.md")
+diff --git a/gcc/config/riscv/riscv.opt b/gcc/config/riscv/riscv.opt
+index 2c26ee9969..ebd0914997 100644
+--- a/gcc/config/riscv/riscv.opt
++++ b/gcc/config/riscv/riscv.opt
+@@ -188,20 +188,34 @@ Use the given data alignment.
+ Enum
+ Name(riscv_align_data) Type(enum riscv_align_data)
+ Known data alignment choices (for use with the -malign-data= option):
+ 
+ EnumValue
+ Enum(riscv_align_data) String(xlen) Value(riscv_align_data_type_xlen)
+ 
+ EnumValue
+ Enum(riscv_align_data) String(natural) Value(riscv_align_data_type_natural)
+ 
++mbsg-default-data=
++Target RejectNegative Joined Enum(bsg_default_data) Var(riscv_bsg_default_data) Init(BSG_DEFAULT_DATA_DMEM)
++-mbsg-default-data=LOC	With -mtune=bsg_vanilla_2020, schedule as if the stack and data outside .dmem and .dram sections are in LOC (dmem or dram).
++
++Enum
++Name(bsg_default_data) Type(enum bsg_default_data)
++Valid arguments to -mbsg-default-data=:
++
++EnumValue
++Enum(bsg_default_data) String(dmem) Value(BSG_DEFAULT_DATA_DMEM)
++
++EnumValue
++Enum(bsg_default_data) String(dram) Value(BSG_DEFAULT_DATA_DRAM)
++
+ mstack-protector-guard=
+ Target RejectNegative Joined Enum(stack_protector_guard) Var(riscv_stack_protector_guard) Init(SSP_GLOBAL)
+ Use given stack-protector guard.
+ 
+ Enum
+ Name(stack_protector_guard) Type(enum stack_protector_guard)
+ Valid arguments to -mstack-protector-guard=:
+ 
+ EnumValue
+ Enum(stack_protector_guard) String(tls) Value(SSP_TLS)
+diff --git a/gcc/convert.cc b/gcc/convert.cc
+index 881797194f..87dda75e78 100644
+--- a/gcc/convert.cc
++++ b/gcc/convert.cc
+@@ -25,20 +25,22 @@ along with GCC; see the file COPYING3.  If not see
+ #include "system.h"
+ #include "coretypes.h"
+ #include "target.h"
+ #include "tree.h"
+ #include "diagnostic-core.h"
+ #include "fold-const.h"
+ #include "stor-layout.h"
+ #include "convert.h"
+ #include "langhooks.h"
+ #include "builtins.h"
++#include "memmodel.h"
++#include "optabs-query.h"
+ #include "ubsan.h"
+ #include "stringpool.h"
+ #include "attribs.h"
+ #include "asan.h"
+ #include "selftest.h"
+ 
+ #define maybe_fold_build1_loc(FOLD_P, LOC, CODE, TYPE, EXPR) \
+   ((FOLD_P) ? fold_build1_loc (LOC, CODE, TYPE, EXPR)	     \
+    : build1_loc (LOC, CODE, TYPE, EXPR))
+ #define maybe_fold_build2_loc(FOLD_P, LOC, CODE, TYPE, EXPR1, EXPR2) \
+@@ -452,20 +454,50 @@ do_narrow (location_t loc,
+ 	 type promotion/demotion pass, see PR45397.  */
+       expr = maybe_fold_build2_loc (dofold, loc, ex_form, typex,
+ 				    convert (typex, arg0),
+ 				    convert (typex, arg1));
+       return convert (type, expr);
+     }
+ 
+   return NULL_TREE;
+ }
+ 
++/* Return true if the conversion of the result of math function call EXPR,
++   a floor or ceil, to integer type TYPE can use the integer rounding
++   builtin (such as ifloor or lfloor) without a C99 C library: the target
++   implements the integer rounding (optab OP) of the argument's type, or of
++   the narrower type it is extended from, which the integer rounding
++   builtin is narrowed to (llfloor ((double) f) -> llfloorf (f)), so no call
++   to floorf or the like is needed.  The argument must be of that type or
++   double, whose floor and ceil are C90 functions, in case it is not
++   narrowed.  */
++
++static bool
++inline_int_rounding_p (optab op, tree type, tree expr)
++{
++  if (TREE_CODE (expr) != CALL_EXPR
++      || call_expr_nargs (expr) != 1
++      || !SCALAR_FLOAT_TYPE_P (TREE_TYPE (CALL_EXPR_ARG (expr, 0))))
++    return false;
++  tree argtype = TREE_TYPE (CALL_EXPR_ARG (expr, 0));
++  tree narrow = TREE_TYPE (strip_float_extensions (CALL_EXPR_ARG (expr, 0)));
++  if (TYPE_MODE (argtype) != TYPE_MODE (narrow)
++      && TYPE_MAIN_VARIANT (argtype) != double_type_node)
++    return false;
++  scalar_int_mode imode;
++  scalar_float_mode fmode;
++  return (is_a <scalar_int_mode> (TYPE_MODE (type), &imode)
++	  && is_a <scalar_float_mode> (TYPE_MODE (narrow), &fmode)
++	  && (convert_optab_handler (op, imode, fmode)
++	      != CODE_FOR_nothing));
++}
++
+ /* Convert EXPR to some integer (or enum) type TYPE.
+ 
+    EXPR must be pointer, integer, discrete (enum, char, or bool), float,
+    fixed-point or vector; in other cases error is called.
+ 
+    If DOFOLD is TRUE, we try to simplify newly-created patterns by folding.
+ 
+    The result of this is always supposed to be a newly created tree node
+    not in use in any existing structure.  */
+ 
+@@ -507,39 +539,43 @@ convert_to_integer_1 (tree type, tree expr, bool dofold)
+     {
+       tree s_expr = strip_float_extensions (expr);
+       tree s_intype = TREE_TYPE (s_expr);
+       const enum built_in_function fcode = builtin_mathfn_code (s_expr);
+       tree fn = 0;
+ 
+       switch (fcode)
+         {
+ 	CASE_FLT_FN (BUILT_IN_CEIL):
+ 	CASE_FLT_FN_FLOATN_NX (BUILT_IN_CEIL):
+-	  /* Only convert in ISO C99 mode.  */
+-	  if (!targetm.libc_has_function (function_c99_misc, intype))
++	  /* Only convert in ISO C99 mode, unless the target does the
++	     conversion inline.  */
++	  if (!targetm.libc_has_function (function_c99_misc, intype)
++	      && !inline_int_rounding_p (lceil_optab, type, s_expr))
+ 	    break;
+ 	  if (outprec < TYPE_PRECISION (integer_type_node)
+ 	      || (outprec == TYPE_PRECISION (integer_type_node)
+ 		  && !TYPE_UNSIGNED (type)))
+ 	    fn = mathfn_built_in (s_intype, BUILT_IN_ICEIL);
+ 	  else if (outprec == TYPE_PRECISION (long_integer_type_node)
+ 		   && !TYPE_UNSIGNED (type))
+ 	    fn = mathfn_built_in (s_intype, BUILT_IN_LCEIL);
+ 	  else if (outprec == TYPE_PRECISION (long_long_integer_type_node)
+ 		   && !TYPE_UNSIGNED (type))
+ 	    fn = mathfn_built_in (s_intype, BUILT_IN_LLCEIL);
+ 	  break;
+ 
+ 	CASE_FLT_FN (BUILT_IN_FLOOR):
+ 	CASE_FLT_FN_FLOATN_NX (BUILT_IN_FLOOR):
+-	  /* Only convert in ISO C99 mode.  */
+-	  if (!targetm.libc_has_function (function_c99_misc, intype))
++	  /* Only convert in ISO C99 mode, unless the target does the
++	     conversion inline.  */
++	  if (!targetm.libc_has_function (function_c99_misc, intype)
++	      && !inline_int_rounding_p (lfloor_optab, type, s_expr))
+ 	    break;
+ 	  if (outprec < TYPE_PRECISION (integer_type_node)
+ 	      || (outprec == TYPE_PRECISION (integer_type_node)
+ 		  && !TYPE_UNSIGNED (type)))
+ 	    fn = mathfn_built_in (s_intype, BUILT_IN_IFLOOR);
+ 	  else if (outprec == TYPE_PRECISION (long_integer_type_node)
+ 		   && !TYPE_UNSIGNED (type))
+ 	    fn = mathfn_built_in (s_intype, BUILT_IN_LFLOOR);
+ 	  else if (outprec == TYPE_PRECISION (long_long_integer_type_node)
+ 		   && !TYPE_UNSIGNED (type))
+diff --git a/gcc/doc/invoke.texi b/gcc/doc/invoke.texi
+index 9207a021e6..208e845f99 100644
+--- a/gcc/doc/invoke.texi
++++ b/gcc/doc/invoke.texi
+@@ -1326,20 +1326,21 @@ See RS/6000 and PowerPC Options.
+ -mmul  -mfillzero  -mabi=@var{variant}}
+ 
+ @emph{RISC-V Options} (@ref{RISC-V Options})
+ @gccoptlist{-mbranch-cost=@var{N-instruction}
+ -mabi=@var{ABI-string}
+ -mfdiv  -mdiv
+ -mno-fence-tso
+ -misa-spec=@var{ISA-spec-string}
+ -march=@r{[}@var{ISA}@r{|}@var{Profile}@r{|}@var{Profile_ISA}@r{|}@var{processor-string}@r{]}
+ -mcpu=@var{processor-string}  -mtune=@var{processor-string}
++-mbsg-default-data=@var{location}
+ -mpreferred-stack-boundary=@var{num}
+ -msmall-data-limit=@var{N-bytes}
+ -msave-restore  -mno-shorten-memrefs
+ -mstrict-align  -mscalar-strict-align  -mno-vector-strict-align
+ -mcmodel=medlow  -mcmodel=medany  -mcmodel=large
+ -mexplicit-relocs  -mrelax  -mriscv-attribute
+ -malign-data=@var{type}
+ -mbig-endian  -mlittle-endian
+ -mstack-protector-guard=@var{guard}  -mstack-protector-guard-reg=@var{reg}
+ -mstack-protector-guard-offset=@var{offset}
+@@ -31190,20 +31191,33 @@ Note that @option{-mcpu} does not override @option{-march} or @option{-mtune}.
+ @include riscv-mtune.texi
+ 
+ When @option{-mtune=} is not specified, GCC uses the setting from
+ @option{-mcpu}.  The default is @samp{generic} if neither is specified.
+ 
+ The @samp{size} choice is not intended for use by end-users.  This is used
+ when @option{-Os} is specified.  It overrides the instruction cost info
+ provided by @option{-mtune=}, but does not override the pipeline info.  This
+ helps reduce code size while still giving good performance.
+ 
++@opindex mbsg-default-data
++@item -mbsg-default-data=@var{location}
++With @option{-mtune=bsg_vanilla_2020}, schedule loads from the stack and
++from data not in a @code{.dmem} or @code{.dram} section as if they were
++from @var{location}: @samp{dmem}, the core's local data memory (the
++default), or @samp{dram}, which has a longer load-use latency.  Loads from
++data in a @code{.dmem}, @code{.dmem.*} or @code{.striped.data} section are
++scheduled as from local data memory, and loads from data in a @code{.dram}
++or @code{.dram.*} section as from DRAM, whatever @var{location} is.  Use
++the same location as the link script: the bsg manycore build passes
++@samp{dram} when it places the stack and data in DRAM
++(@code{BSG_ELF_DEFAULT_DATA_LOC=SHARED}).
++
+ @opindex mpreferred-stack-boundary
+ @item -mpreferred-stack-boundary=@var{num}
+ Attempt to keep the stack boundary aligned to a 2 raised to @var{num}
+ byte boundary.  If @option{-mpreferred-stack-boundary} is not specified,
+ the default is 4 (16 bytes or 128-bits).
+ 
+ @strong{Warning:} If you use this switch, then you must build all modules with
+ the same value, including any libraries.  This includes the system libraries
+ and startup modules.
+ 
 diff --git a/gcc/doc/params.texi b/gcc/doc/params.texi
 index 31b04688cf..c00d400f64 100644
 --- a/gcc/doc/params.texi
@@ -1146,10 +1606,36 @@ index c2622861ce..c89862fd9e 100644
  	  if (! flag_ira_loop_pressure)
  	    regs_needed[0] = aregs_needed[0];
 diff --git a/gcc/match.pd b/gcc/match.pd
-index 7b652afb43..dfcb6c20d5 100644
+index 7b652afb43..8a17a5c0a2 100644
 --- a/gcc/match.pd
 +++ b/gcc/match.pd
-@@ -7504,35 +7504,41 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
+@@ -4480,20 +4480,25 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
+        (if (cst && !TREE_OVERFLOW (cst))
+ 	(plus { cst; } @0)))))))
+ 
+ /* ((T)(A)) + CST -> (T)(A + CST)  */
+ #if GIMPLE
+   (simplify
+    (plus (convert:s@2 SSA_NAME@0) INTEGER_CST@1)
+     (if (TREE_CODE (TREE_TYPE (@0)) == INTEGER_TYPE
+          && TREE_CODE (type) == INTEGER_TYPE
+          && TYPE_PRECISION (type) > TYPE_PRECISION (TREE_TYPE (@0))
++	 /* Do not move the addition into a type narrower than int: C
++	    promotes such operands to int and targets usually lack
++	    arithmetic in those modes, so this adds an extension to the
++	    result and hides its equality with the wider addition.  */
++	 && TYPE_PRECISION (TREE_TYPE (@0)) >= TYPE_PRECISION (integer_type_node)
+          && int_fits_type_p (@1, TREE_TYPE (@0)))
+      /* Perform binary operation inside the cast if the constant fits
+         and (A + CST)'s range does not overflow.  */
+      (with
+       {
+ 	wi::overflow_type min_ovf = wi::OVF_OVERFLOW,
+ 			  max_ovf = wi::OVF_OVERFLOW;
+         tree inner_type = TREE_TYPE (@0);
+ 
+ 	wide_int w1
+@@ -7504,35 +7509,41 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
  	&& TYPE_OVERFLOW_UNDEFINED (TREE_TYPE (@0))
  	&& single_use (@3))
      /* If @1 is negative we swap the sense of the comparison.  */
@@ -1258,7 +1744,7 @@ index 0000000000..f6979d187c
 +
 +/* { dg-final { scan-assembler-times "%hi\\(\\.LANCHOR0\\)" 1 } } */
 diff --git a/gcc/tree-ssa-loop-ch.cc b/gcc/tree-ssa-loop-ch.cc
-index 5fdb9a009c..33d1bfdca9 100644
+index 5fdb9a009c..75e9f5e286 100644
 --- a/gcc/tree-ssa-loop-ch.cc
 +++ b/gcc/tree-ssa-loop-ch.cc
 @@ -20,20 +20,21 @@ along with GCC; see the file COPYING3.  If not see
@@ -1283,7 +1769,7 @@ index 5fdb9a009c..33d1bfdca9 100644
  #include "ssa-iterators.h"
  #include "value-range.h"
  #include "gimple-range.h"
-@@ -506,20 +507,90 @@ should_duplicate_loop_header_p (basic_block header, class loop *loop,
+@@ -506,20 +507,113 @@ should_duplicate_loop_header_p (basic_block header, class loop *loop,
        if (dump_file && (dump_flags & TDF_DETAILS))
  	fprintf (dump_file,
  		 "  Not duplicating bb %i contains too many insns.\n",
@@ -1364,6 +1850,29 @@ index 5fdb9a009c..33d1bfdca9 100644
 +  return r.num_pairs () == 1;
 +}
 +
++/* Return true if the exit edges of the copied header blocks PREV and BB
++   of LOOP reach the same block with the same PHI arguments, so that BB
++   continues the exit condition of PREV, as in while (a && b).  When the
++   header is copied only to obtain a do-while loop, copying PREV alone
++   leaves BB as the loop header: the loop body still starts after an exit
++   test, so loads at its start are not anticipated in the header and PRE
++   cannot carry them over the latch.  */
++
++static bool
++ch_same_exit_p (class loop *loop, basic_block prev, basic_block bb)
++{
++  edge prev_exit = header_exit_edge (loop, prev);
++  edge exit = header_exit_edge (loop, bb);
++  if (prev_exit->dest != exit->dest)
++    return false;
++  for (gphi_iterator psi = gsi_start_phis (exit->dest); !gsi_end_p (psi);
++       gsi_next (&psi))
++    if (!operand_equal_p (PHI_ARG_DEF_FROM_EDGE (psi.phi (), prev_exit),
++			  PHI_ARG_DEF_FROM_EDGE (psi.phi (), exit), 0))
++      return false;
++  return true;
++}
++
  /* Checks whether LOOP is a do-while style loop.  */
  
  static bool
@@ -1374,7 +1883,7 @@ index 5fdb9a009c..33d1bfdca9 100644
    /* If the latch of the loop is not empty, it is not a do-while loop.  */
    if (stmt
        && gimple_code (stmt) != GIMPLE_LABEL)
-@@ -863,32 +934,34 @@ ch_base::copy_headers (function *fun)
+@@ -863,32 +957,34 @@ ch_base::copy_headers (function *fun)
        /* Iterate the header copying up to limit; this takes care of the cases
  	 like while (a && b) {...}, where we want to have both of the conditions
  	 copied.  TODO -- handle while (a || b) - like cases, by not requiring
@@ -1409,12 +1918,23 @@ index 5fdb9a009c..33d1bfdca9 100644
  	    }
  	  else
  	    if (dump_file && (dump_flags & TDF_DETAILS))
-@@ -913,27 +986,44 @@ ch_base::copy_headers (function *fun)
+@@ -905,35 +1001,64 @@ ch_base::copy_headers (function *fun)
+       /* Try to turn loop into do-while.  This means ensuring that
+ 	 last duplicated header will not have loop invariant exit.  */
+       if (last_win_nheaders && last_win_invariant_exit
+ 	  && nheaders > last_win_nheaders)
+ 	{
+ 	  last_win_nheaders++;
+ 	  if (dump_file && (dump_flags & TDF_DETAILS))
+ 	    fprintf (dump_file,
  		     "    Duplicating additional BB to obtain do-while loop\n");
  	}
-       else if (!last_win_nheaders && nheaders && !do_while_loop_p (loop))
+-      else if (!last_win_nheaders && nheaders && !do_while_loop_p (loop))
++      bool to_do_while = false;
++      if (!last_win_nheaders && nheaders && !do_while_loop_p (loop))
  	{
  	  last_win_nheaders = 1;
++	  to_do_while = true;
  	  if (dump_file && (dump_flags & TDF_DETAILS))
  	    fprintf (dump_file,
  		     "    Duplicating header BB to obtain do-while loop\n");
@@ -1448,6 +1968,16 @@ index 5fdb9a009c..33d1bfdca9 100644
 +			 "merges with the previous one\n",
 +			 headers[last_win_nheaders]->index);
 +	    }
++	  else if (to_do_while
++		   && ch_same_exit_p (loop, headers[last_win_nheaders - 1],
++				      headers[last_win_nheaders]))
++	    {
++	      if (dump_file && (dump_flags & TDF_DETAILS))
++		fprintf (dump_file,
++			 "    Duplicating extra bb %i to obtain do-while loop; "
++			 "it continues the exit condition\n",
++			 headers[last_win_nheaders]->index);
++	    }
 +	  else
 +	    break;
  	  last_win_nheaders++;
@@ -1461,10 +1991,212 @@ index 5fdb9a009c..33d1bfdca9 100644
  	  delete invariant_exits;
  	  delete static_exits;
 diff --git a/gcc/tree-ssa-pre.cc b/gcc/tree-ssa-pre.cc
-index 0e5eaf86bc..18a672e102 100644
+index 0e5eaf86bc..03e3c67a26 100644
 --- a/gcc/tree-ssa-pre.cc
 +++ b/gcc/tree-ssa-pre.cc
-@@ -3776,20 +3776,24 @@ do_pre_partial_partial_insertion (basic_block block, basic_block dom,
+@@ -38,20 +38,21 @@ along with GCC; see the file COPYING3.  If not see
+ #include "gimple-fold.h"
+ #include "tree-eh.h"
+ #include "gimplify.h"
+ #include "tree-cfg.h"
+ #include "tree-into-ssa.h"
+ #include "tree-dfa.h"
+ #include "tree-ssa.h"
+ #include "cfgloop.h"
+ #include "tree-ssa-sccvn.h"
+ #include "tree-scalar-evolution.h"
++#include "tree-ssa-loop-niter.h"
+ #include "dbgcnt.h"
+ #include "domwalk.h"
+ #include "tree-ssa-propagate.h"
+ #include "tree-ssa-dce.h"
+ #include "tree-cfgcleanup.h"
+ #include "alias.h"
+ #include "gimple-range.h"
+ 
+ /* Even though this file is called tree-ssa-pre.cc, we actually
+    implement a bit more than just PRE here.  All of them piggy-back
+@@ -2162,24 +2163,26 @@ clean (bitmap_set_t set1, bitmap_set_t set2 = NULL)
+     {
+       unsigned j;
+       bitmap_iterator bi;
+       FOR_EACH_EXPR_ID_IN_SET (set1, j, bi)
+ 	gcc_assert (valid_in_sets (set1, set2, expression_for_id (j)));
+     }
+ }
+ 
+ /* Clean the set of expressions that are no longer valid in SET because
+    they are clobbered in BLOCK or because they trap and may not be executed.
+-   When CLEAN_TRAPS is true remove all possibly trapping expressions.  */
++   When CLEAN_TRAPS is true remove all possibly trapping expressions.
++   When KEEP_VALUES is true do not prune the value set.  */
+ 
+ static void
+-prune_clobbered_mems (bitmap_set_t set, basic_block block, bool clean_traps)
++prune_clobbered_mems (bitmap_set_t set, basic_block block, bool clean_traps,
++		      bool keep_values)
+ {
+   bitmap_iterator bi;
+   unsigned i;
+   unsigned to_remove = -1U;
+   bool any_removed = false;
+ 
+   FOR_EACH_EXPR_ID_IN_SET (set, i, bi)
+     {
+       /* Remove queued expr.  */
+       if (to_remove != -1U)
+@@ -2236,36 +2239,56 @@ prune_clobbered_mems (bitmap_set_t set, basic_block block, bool clean_traps)
+ 
+   /* Above we only removed expressions, now clean the set of values
+      which no longer have any corresponding expression.  We cannot
+      clear the value at the time we remove an expression since there
+      may be multiple expressions per value.
+      If we'd queue possibly to be removed values we could use
+      the bitmap_find_leader way to see if there's still an expression
+      for it.  For some ratio of to be removed values and number of
+      values/expressions in the set this might be faster than rebuilding
+      the value-set.
+-     Note when there's a MAX solution on one edge (clean_traps) do not
++     Note when there's a MAX solution on one edge (keep_values) do not
+      prune values as we need to consider the resulting expression set MAX
+      as well.  This avoids a later growing ANTIC_IN value-set during
+      iteration, when the explicitly represented expression set grows. */
+-  if (any_removed && !clean_traps)
++  if (any_removed && !keep_values)
+     {
+       bitmap_clear (&set->values);
+       FOR_EACH_EXPR_ID_IN_SET (set, i, bi)
+ 	{
+ 	  pre_expr expr = expression_for_id (i);
+ 	  unsigned int value_id = get_expr_value_id (expr);
+ 	  bitmap_set_bit (&set->values, value_id);
+ 	}
+     }
+ }
+ 
++/* E is an edge out of a block whose ANTIC is being computed to a block
++   whose ANTIC_IN is not yet computed, so it is assumed to be the maximal
++   set.  That edge is on a cycle and the maximal fixed point anticipates
++   everything on a path that never leaves the cycle, which makes it unsafe
++   to anticipate trapping expressions through E (PR116906).  Return true
++   if E is within a natural loop known to be finite: then every path
++   through E leaves the cycle (paths staying in an inner loop are taken
++   care of when computing ANTIC of the blocks of that loop).  */
++
++static bool
++max_edge_in_finite_loop_p (edge e)
++{
++  if ((e->flags & EDGE_IRREDUCIBLE_LOOP)
++      || !loops_state_satisfies_p (LOOPS_HAVE_MARKED_IRREDUCIBLE_REGIONS))
++    return false;
++  class loop *loop = find_common_loop (e->src->loop_father,
++				       e->dest->loop_father);
++  return loop_outer (loop) && finite_loop_p (loop);
++}
++
+ /* Compute the ANTIC set for BLOCK.
+ 
+    If succs(BLOCK) > 1 then
+      ANTIC_OUT[BLOCK] = intersection of ANTIC_IN[b] for all succ(BLOCK)
+    else if succs(BLOCK) == 1 then
+      ANTIC_OUT[BLOCK] = phi_translate (ANTIC_IN[succ(BLOCK)])
+ 
+    ANTIC_IN[BLOCK] = clean(ANTIC_OUT[BLOCK] U EXP_GEN[BLOCK] - TMP_GEN[BLOCK])
+ 
+    Note that clean() is deferred until after the iteration.  */
+@@ -2273,20 +2296,21 @@ prune_clobbered_mems (bitmap_set_t set, basic_block block, bool clean_traps)
+ static bool
+ compute_antic_aux (basic_block block, bool block_has_abnormal_pred_edge)
+ {
+   bitmap_set_t S, old, ANTIC_OUT;
+   edge e;
+   edge_iterator ei;
+ 
+   bool was_visited = BB_VISITED (block);
+   bool changed = ! BB_VISITED (block);
+   bool any_max_on_edge = false;
++  bool max_may_loop_forever = false;
+ 
+   BB_VISITED (block) = 1;
+   old = ANTIC_OUT = S = NULL;
+ 
+   /* If any edges from predecessors are abnormal, antic_in is empty,
+      so do nothing.  */
+   if (block_has_abnormal_pred_edge)
+     goto maybe_dump_sets;
+ 
+   old = ANTIC_IN (block);
+@@ -2319,20 +2343,22 @@ compute_antic_aux (basic_block block, bool block_has_abnormal_pred_edge)
+ 	    first = e;
+ 	  else if (BB_VISITED (e->dest))
+ 	    worklist.quick_push (e);
+ 	  else
+ 	    {
+ 	      /* Unvisited successors get their ANTIC_IN replaced by the
+ 		 maximal set to arrive at a maximum ANTIC_IN solution.
+ 		 We can ignore them in the intersection operation and thus
+ 		 need not explicitly represent that maximum solution.  */
+ 	      any_max_on_edge = true;
++	      if (!max_edge_in_finite_loop_p (e))
++		max_may_loop_forever = true;
+ 	      if (dump_file && (dump_flags & TDF_DETAILS))
+ 		fprintf (dump_file, "ANTIC_IN is MAX on %d->%d\n",
+ 			 e->src->index, e->dest->index);
+ 	    }
+ 	}
+ 
+       /* Of multiple successors we have to have visited one already
+          which is guaranteed by iteration order.  */
+       gcc_assert (first != NULL);
+ 
+@@ -2384,21 +2410,22 @@ compute_antic_aux (basic_block block, bool block_has_abnormal_pred_edge)
+ 	    bitmap_clear_bit (&ANTIC_OUT->expressions, to_clear);
+ 	}
+     }
+ 
+   /* Dump ANTIC_OUT before it's pruned.  */
+   if (dump_file && (dump_flags & TDF_DETAILS))
+     print_bitmap_set (dump_file, ANTIC_OUT, "ANTIC_OUT", block->index);
+ 
+   /* Prune expressions that are clobbered in block and thus become
+      invalid if translated from ANTIC_OUT to ANTIC_IN.  */
+-  prune_clobbered_mems (ANTIC_OUT, block, any_max_on_edge);
++  prune_clobbered_mems (ANTIC_OUT, block, max_may_loop_forever,
++			any_max_on_edge);
+ 
+   /* Generate ANTIC_OUT - TMP_GEN.  Note when there's a MAX solution
+      on one edge do not prune values as we need to consider the resulting
+      expression set MAX as well.  This avoids a later growing ANTIC_IN
+      value-set during iteration, when the explicitly represented
+      expression set grows.  */
+   S = bitmap_set_subtract_expressions (ANTIC_OUT, TMP_GEN (block),
+ 				       any_max_on_edge);
+ 
+   /* Start ANTIC_IN with EXP_GEN - TMP_GEN.  */
+@@ -2559,21 +2586,21 @@ compute_partial_antic_aux (basic_block block,
+ 		  FOR_EACH_EXPR_ID_IN_SET (PA_IN (e->dest), i, bi)
+ 		    bitmap_value_insert_into_set (PA_OUT,
+ 						  expression_for_id (i));
+ 		}
+ 	    }
+ 	}
+     }
+ 
+   /* Prune expressions that are clobbered in block and thus become
+      invalid if translated from PA_OUT to PA_IN.  */
+-  prune_clobbered_mems (PA_OUT, block, false);
++  prune_clobbered_mems (PA_OUT, block, false, false);
+ 
+   /* PA_IN starts with PA_OUT - TMP_GEN.
+      Then we subtract things from ANTIC_IN.  */
+   PA_IN (block) = bitmap_set_subtract_expressions (PA_OUT, TMP_GEN (block));
+ 
+   /* For partial antic, we want to put back in the phi results, since
+      we will properly avoid making them partially antic over backedges.  */
+   bitmap_ior_into (&PA_IN (block)->values, &PHI_GEN (block)->values);
+   bitmap_ior_into (&PA_IN (block)->expressions, &PHI_GEN (block)->expressions);
+ 
+@@ -3776,20 +3803,24 @@ do_pre_partial_partial_insertion (basic_block block, basic_block dom,
  						  avail))
  		    new_stuff = true;
  		}
@@ -1489,7 +2221,7 @@ index 0e5eaf86bc..18a672e102 100644
    edge e;
    edge_iterator ei;
    bool new_stuff = false;
-@@ -3858,29 +3862,47 @@ do_hoist_insertion (basic_block block)
+@@ -3858,29 +3889,47 @@ do_hoist_insertion (basic_block block)
    if (bitmap_empty_p (&hoistable_set.values))
      {
        bitmap_set_free (ANTIC_OUT);
@@ -1537,7 +2269,7 @@ index 0e5eaf86bc..18a672e102 100644
  
    /* Hack hoistable_set in-place so we can use sorted_array_from_bitmap_set.  */
    bitmap_move (&hoistable_set.values, &availout_in_some);
-@@ -3903,20 +3925,27 @@ do_hoist_insertion (basic_block block)
+@@ -3903,20 +3952,27 @@ do_hoist_insertion (basic_block block)
  	  if (dump_file && (dump_flags & TDF_DETAILS))
  	    {
  	      fprintf (dump_file,
@@ -1565,7 +2297,7 @@ index 0e5eaf86bc..18a672e102 100644
  	  && FLOAT_TYPE_P (get_expr_type (expr)))
  	continue;
  
-@@ -3954,24 +3983,27 @@ do_hoist_insertion (basic_block block)
+@@ -3954,24 +4010,27 @@ do_hoist_insertion (basic_block block)
  	    gsi_insert_seq_after (&last, stmts, GSI_NEW_STMT);
  	}
  
@@ -1593,7 +2325,7 @@ index 0e5eaf86bc..18a672e102 100644
  static void
  insert (void)
  {
-@@ -3981,20 +4013,21 @@ insert (void)
+@@ -3981,20 +4040,21 @@ insert (void)
      NEW_SETS (bb) = bitmap_set_new ();
  
    int *rpo = XNEWVEC (int, n_basic_blocks_for_fn (cfun));
@@ -1615,7 +2347,7 @@ index 0e5eaf86bc..18a672e102 100644
        for (int idx = 0; idx < rpo_num; ++idx)
  	{
  	  basic_block block = BASIC_BLOCK_FOR_FN (cfun, rpo[idx]);
-@@ -4053,41 +4086,63 @@ insert (void)
+@@ -4053,41 +4113,63 @@ insert (void)
  		    }
  		}
  	    }
@@ -1680,6 +2412,102 @@ index 0e5eaf86bc..18a672e102 100644
    free (rpo);
    free (bb_rpo);
  }
+diff --git a/gcc/tree-ssa-threadupdate.cc b/gcc/tree-ssa-threadupdate.cc
+index d67098df1d..2717271d3a 100644
+--- a/gcc/tree-ssa-threadupdate.cc
++++ b/gcc/tree-ssa-threadupdate.cc
+@@ -2742,20 +2742,32 @@ fwd_jt_path_registry::update_cfg (bool may_peel_loop_headers)
+       edge e;
+       FOR_EACH_EDGE (e, ei, bb->preds)
+ 	gcc_assert (e->aux == NULL);
+     }
+ 
+   free_original_copy_tables ();
+ 
+   return retval;
+ }
+ 
++/* Return true if threading PATH copies no blocks, so that it only
++   redirects its entry edge.  */
++
++static bool
++path_copies_no_blocks_p (const vec<jump_thread_edge *> &path)
++{
++  for (unsigned int i = 1; i < path.length (); i++)
++    if (path[i]->type != EDGE_NO_COPY_SRC_BLOCK)
++      return false;
++  return true;
++}
++
+ bool
+ jt_path_registry::cancel_invalid_paths (vec<jump_thread_edge *> &path)
+ {
+   gcc_checking_assert (!path.is_empty ());
+   edge entry = path[0]->e;
+   edge exit = path[path.length () - 1]->e;
+   bool seen_latch = false;
+   int loops_crossed = 0;
+   bool crossed_latch = false;
+   bool crossed_loop_header = false;
+@@ -2771,21 +2783,24 @@ jt_path_registry::cancel_invalid_paths (vec<jump_thread_edge *> &path)
+       edge e = path[i]->e;
+ 
+       if (e == NULL)
+ 	{
+ 	  // NULL outgoing edges on a path can happen for jumping to a
+ 	  // constant address.
+ 	  cancel_thread (&path, "Found NULL edge in jump threading path");
+ 	  return true;
+ 	}
+ 
+-      if (loop->latch == e->src || loop->latch == e->dest)
++      /* A path that only ends in the latch neither copies the latch nor
++	 redirects its edge, so it leaves the latch empty.  */
++      if (loop->latch == e->src
++	  || (loop->latch == e->dest && i != path.length () - 1))
+ 	{
+ 	  seen_latch = true;
+ 	  // Like seen_latch, but excludes the first block.
+ 	  if (e->src != entry->src)
+ 	    crossed_latch = true;
+ 	}
+ 
+       if (e->dest->loop_father != curr_loop)
+ 	{
+ 	  curr_loop = e->dest->loop_father;
+@@ -2823,21 +2838,31 @@ jt_path_registry::cancel_invalid_paths (vec<jump_thread_edge *> &path)
+   if (loops_crossed)
+     {
+       cancel_thread (&path, "Path crosses loops");
+       return true;
+     }
+   // The path should either start and end in the same loop or exit the
+   // loop it starts in but never enter a loop.  This also catches
+   // creating irreducible loops, not only rotation.
+   if (entry->src->loop_father != exit->dest->loop_father
+       && !flow_loop_nested_p (exit->src->loop_father,
+-			      entry->dest->loop_father))
++			      entry->dest->loop_father)
++      /* The redirected entry edge may itself be an exit from the loop
++	 the path starts in (or a deeper one) to an enclosing loop the
++	 rest of the path stays in.  If the path copies no blocks, that is
++	 an early exit, not a rotation: threading only replaces the exit
++	 destination by a later block of the enclosing loop.  */
++      && !(loops_crossed == 0
++	   && exit->dest->loop_father == entry->dest->loop_father
++	   && flow_loop_nested_p (entry->dest->loop_father,
++				  entry->src->loop_father)
++	   && path_copies_no_blocks_p (path)))
+     {
+       cancel_thread (&path, "Path rotates loop");
+       return true;
+     }
+   if (crossed_loop_header)
+     {
+       cancel_thread (&path, "Path crosses loop header but does not exit it");
+       return true;
+     }
+   return false;
 diff --git a/gcc/tree.cc b/gcc/tree.cc
 index 2868cb0867..17d7e38c49 100644
 --- a/gcc/tree.cc

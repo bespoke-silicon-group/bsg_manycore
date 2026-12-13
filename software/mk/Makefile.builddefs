@@ -219,6 +219,13 @@ RISCV_LINK = $(RISCV_GCC) -t -T $(LINK_SCRIPT) $(RISCV_LINK_SYMS)
 
 ifeq ($(SPMD_COMPILER),gcc)
   RISCV_GCC_OPTS += -fweb -frename-registers -frerun-cse-after-loop
+  # Schedule loads for where the link script puts the stack and the data
+  # outside .dmem/.dram sections (a DRAM load takes ~12 cycles to use).
+  ifeq ($(BSG_ELF_DEFAULT_DATA_LOC), SHARED)
+    RISCV_GCC_OPTS += -mbsg-default-data=dram
+  else
+    RISCV_GCC_OPTS += -mbsg-default-data=dmem
+  endif
 endif
 
 # Construct C++ flags from C flags
