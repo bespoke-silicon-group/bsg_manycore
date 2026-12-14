@@ -99,9 +99,9 @@ _start:
 
 #ifdef __bsg_newlib
   call dramfs_init
-  call set_cmd_args
-  lw a0, 0(sp)     # argc
-  lw a1, -4(sp)    # argv
+  # main(argc, argv, envp): argc and argv come from args.c
+  lw a0, _argc
+  la a1, _argv
   li a2, 0         # envp = NULL
   call main
   tail exit

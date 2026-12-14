@@ -61,6 +61,8 @@ RISCV_GXX     ?= $(RISCV_BIN_DIR)/riscv32-unknown-elf-dramfs-g++
 RISCV_ELF2HEX ?= LD_LIBRARY_PATH=$(RISCV_BIN_DIR)/../lib $(RISCV_BIN_DIR)/elf2hex
 RISCV_OBJCOPY ?= $(RISCV_BIN_DIR)/riscv32-unknown-elf-dramfs-objcopy
 RISCV_AR      ?= $(RISCV_BIN_DIR)/riscv32-unknown-elf-dramfs-ar
+# libstdc++ headers live under the GCC version (clang's C++ include path)
+RISCV_GCC_VERSION ?= $(shell $(RISCV_GCC) -dumpfullversion 2>/dev/null)
 RISCV_SIM     ?= $(RISCV_BIN_DIR)/spike
 
 BSG_ROM_GEN     = $(BSG_IP_CORES_DIR)/bsg_mem/bsg_ascii_to_rom.py
@@ -217,6 +219,13 @@ RISCV_LINK = $(RISCV_GCC) -t -T $(LINK_SCRIPT) $(RISCV_LINK_SYMS)
 
 ifeq ($(SPMD_COMPILER),gcc)
   RISCV_GCC_OPTS += -fweb -frename-registers -frerun-cse-after-loop
+  # Schedule loads for where the link script puts the stack and the data
+  # outside .dmem/.dram sections (a DRAM load takes ~12 cycles to use).
+  ifeq ($(BSG_ELF_DEFAULT_DATA_LOC), SHARED)
+    RISCV_GCC_OPTS += -mbsg-default-data=dram
+  else
+    RISCV_GCC_OPTS += -mbsg-default-data=dmem
+  endif
 endif
 
 # Construct C++ flags from C flags
@@ -281,8 +290,8 @@ $(LLVM_DIR):
 %.ll: %.cpp $(LLVM_DIR) $(RUNTIME_FNS)
 	$(LLVM_CLANGPP) $(CLANG_TARGET_OPTS) $(RISCV_GXX_OPTS) \
 		--sysroot=$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs \
-		-I$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/include/c++/9.2.0 \
-		-I$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/include/c++/9.2.0/riscv32-unknown-elf-dramfs \
+		-I$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/include/c++/$(RISCV_GCC_VERSION) \
+		-I$(RISCV_BIN_DIR)/../riscv32-unknown-elf-dramfs/include/c++/$(RISCV_GCC_VERSION)/riscv32-unknown-elf \
 		$(OPT_LEVEL) $(CLANG_IR_OPTS) $(spmd_defs) -c -emit-llvm -S $(INCS) $< -o $@
 
 ifdef ENABLE_LLVM_PASSES
