@@ -31,6 +31,7 @@ module spmd_testbench
   parameter barrier_ruche_factor_X_p    = `BSG_MACHINE_BARRIER_RUCHE_FACTOR_X;
 
 
+  parameter num_vcache_rows_p = `BSG_MACHINE_NUM_VCACHE_ROWS;
   parameter vcache_data_width_p = data_width_p;
   parameter vcache_sets_p = `BSG_MACHINE_VCACHE_SET;
   parameter vcache_ways_p = `BSG_MACHINE_VCACHE_WAY;
@@ -44,7 +45,7 @@ module spmd_testbench
 
   parameter wh_flit_width_p = vcache_dma_data_width_p;
   parameter wh_ruche_factor_p = `BSG_MACHINE_WH_RUCHE_FACTOR;
-  parameter wh_cid_width_p = `BSG_SAFE_CLOG2(2*wh_ruche_factor_p); // no concentration in this testbench; cid is ignored.
+  parameter wh_cid_width_p = `BSG_SAFE_CLOG2(2*num_vcache_rows_p*wh_ruche_factor_p); // no concentration in this testbench; cid is ignored.
   parameter wh_len_width_p = `BSG_SAFE_CLOG2(2+(vcache_block_size_in_words_p*vcache_data_width_p/vcache_dma_data_width_p)); // header + addr + mask + data
   parameter wh_cord_width_p = x_cord_width_p;
 
@@ -108,6 +109,7 @@ module spmd_testbench
     ,.num_subarray_x_p(num_subarray_x_p)
     ,.num_subarray_y_p(num_subarray_y_p)
 
+    ,.num_vcache_rows_p(num_vcache_rows_p)
     ,.vcache_data_width_p(vcache_data_width_p)
     ,.vcache_sets_p(vcache_sets_p)
     ,.vcache_ways_p(vcache_ways_p)

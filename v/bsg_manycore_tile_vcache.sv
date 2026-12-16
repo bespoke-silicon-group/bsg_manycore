@@ -20,6 +20,8 @@ module bsg_manycore_tile_vcache
     , `BSG_INV_PARAM(y_cord_width_p)
 
     , `BSG_INV_PARAM(num_tiles_y_p)
+    // vcache rows on each of the north and south sides of the pod
+    , `BSG_INV_PARAM(num_vcache_rows_p)
 
     , `BSG_INV_PARAM(vcache_addr_width_p)
     , `BSG_INV_PARAM(vcache_data_width_p)
@@ -41,6 +43,7 @@ module bsg_manycore_tile_vcache
     , parameter req_fifo_els_p=4
 
     , localparam lg_wh_ruche_factor_lp = `BSG_SAFE_CLOG2(wh_ruche_factor_p)
+    , lg_num_vcache_rows_lp = `BSG_SAFE_CLOG2(num_vcache_rows_p)
 
     , y_subcord_width_lp = `BSG_SAFE_CLOG2(num_tiles_y_p)
 
@@ -251,6 +254,29 @@ module bsg_manycore_tile_vcache
   );
   
 
+  // concentrator id: {south, vcache row, ruche link}
+  // A bsg_wormhole_concentrator returns a response by the low bits of the id,
+  // so the fields it can merge go lowest:
+  // - ruche link: the low bits of global_x
+  // - vcache row: counted from the compute tiles, as vcache_row_id is in
+  //   bsg_manycore_dram_hash_function: a south vcache's row is its y subcord,
+  //   and a north vcache's is the complement of its y subcord.
+  // - south: 1 for a vcache south of the compute tiles
+  // A wh_cid_width_p narrower than the id drops its upper fields.
+  wire south_lo = ~global_y_r[y_subcord_width_lp-1];
+  wire [y_subcord_width_lp-1:0] y_subcord_lo = global_y_r[0+:y_subcord_width_lp];
+  wire [y_subcord_width_lp-1:0] vcache_row_lo = south_lo ? y_subcord_lo : ~y_subcord_lo;
+  wire [wh_cid_width_p-1:0] my_wh_cid_lo = wh_cid_width_p'({south_lo
+    , {(num_vcache_rows_p>1){vcache_row_lo[0+:lg_num_vcache_rows_lp]}}
+    , {(wh_ruche_factor_p>1){global_x_r[0+:lg_wh_ruche_factor_lp]}}});
+
+  // synopsys translate_off
+  initial begin
+    assert (wh_cid_width_p >= `BSG_SAFE_CLOG2(num_vcache_rows_p*wh_ruche_factor_p))
+      else $error("[BSG_ERROR] wh_cid_width_p (%0d) does not hold the vcache row and ruche link of the concentrator id", wh_cid_width_p);
+  end
+  // synopsys translate_on
+
   // cache DMA to wormhole
   wh_link_sif_s cache_wh_link_li;
   wh_link_sif_s cache_wh_link_lo;
@@ -290,10 +316,7 @@ module bsg_manycore_tile_vcache
     // all ones except bit 0 in the east, all zeros except bit 0 in the west.
     ,.dest_io_wh_cord_i({{(wh_cord_width_p-1){wh_dest_east_not_west_lo}}, ~wh_dest_east_not_west_lo})
     ,.dest_wh_cid_i('0)
-    // concentrator id
-    // lower bits come from lower bits of global_x
-    // upper bits come from whether its north or south vc.
-    ,.my_wh_cid_i({~global_y_r[y_subcord_width_lp-1], {wh_ruche_factor_p>1{global_x_r[0+:lg_wh_ruche_factor_lp]}}})
+    ,.my_wh_cid_i(my_wh_cid_lo)
   );
  
 
